@@ -1999,8 +1999,152 @@ backward_compat_push_test_() ->
     }
   ].
 
+%% Extra HTTP headers and transfer progress, against a local smart HTTP
+%% server (test/git_http_server.erl): a bare repository with a commit on main.
+-define(HEADERS, [<<"Authorization: Bearer t0ken">>, <<"X-Client: eunit">>]).
+
+http_headers_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("headers"),
+    try
+      Opts  = #{headers => ?HEADERS},
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone, Opts),
+      CloneReqs = http_requests(),
+      ok    = git:fetch(R, <<"origin">>, Opts),
+      FetchReqs = http_requests(),
+      {ok, _} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      ok    = git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      PushReqs = http_requests(),
+      ?assertNotEqual([], CloneReqs),
+      ?assertNotEqual([], FetchReqs),
+      ?assertNotEqual([], PushReqs),
+      [?assertMatch(#{<<"authorization">> := <<"Bearer t0ken">>,
+                      <<"x-client">>      := <<"eunit">>}, H)
+       || H <- CloneReqs ++ FetchReqs ++ PushReqs],
+      ?assertEqual(sh(Clone, "git rev-parse HEAD"),
+                   sh(Dir, "git -C srv/origin.git rev-parse topic")),
+
+      %% Without the option, none is sent.
+      git:clone(Url, filename:join(Dir, "plain")),
+      [?assertNot(maps:is_key(<<"authorization">>, H)) || H <- http_requests()]
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+http_header_refused_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("header_refused"),
+    try
+      %% libgit2 sets Host itself.
+      Clone = filename:join(Dir, "clone"),
+      try git:clone(Url, Clone, #{headers => [<<"Host: elsewhere">>]}) of
+        _ -> ?assert(false)
+      catch error:Msg ->
+        ?assertNotEqual(nomatch, binary:match(Msg, <<"Host">>))
+      end
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+http_progress_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("progress"),
+    try
+      Ref   = make_ref(),
+      Opts  = #{progress => {self(), Ref}},
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone, Opts),
+      %% Sent from the calling process's NIF: all in before the call returns.
+      assert_complete(progress(Ref), fetch),
+
+      %% Without the option, nothing is sent.
+      Other = git:clone(Url, filename:join(Dir, "other")),
+      ?assertEqual([], progress(Ref)),
+
+      {ok, _} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      ok = git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      assert_complete(progress(Ref), push),
+
+      ok = git:fetch(Other, <<"origin">>, Opts),
+      assert_complete(progress(Ref), fetch)
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+network_options_badarg_test_() ->
+  Url  = "http://127.0.0.1:1/none.git",
+  Path = "/tmp/egit_badarg",
+  %% A pid of another node.
+  Remote = binary_to_term(<<131, 88, 118, 10:16, "other@host", 1:32, 0:32, 1:32>>),
+  [?_assertError(badarg, git:clone(Url, Path, #{progress => P}))
+   || P <- [self(), {me, make_ref()}, {self()}, [self(), make_ref()], {Remote, make_ref()}]] ++
+  [?_assertError(badarg, git:clone(Url, Path, #{headers => H}))
+   || H <- [<<"Authorization: Bearer t">>, ["X: y"], [<<>>], [x]]].
+
+set_ssl_cert_locations_test() ->
+  ?assertError(badarg, git:set_ssl_cert_locations(nil, nil)),
+  ?assertError(_,      git:set_ssl_cert_locations("/nonexistent/ca.pem", nil)),
+  %% The system's own store, so that later HTTPS tests still verify.
+  [?assertEqual(ok, git:set_ssl_cert_locations(nil, "/etc/ssl/certs"))
+   || filelib:is_dir("/etc/ssl/certs")],
+  Bundle = "/etc/ssl/certs/ca-certificates.crt",
+  [?assertEqual(ok, git:set_ssl_cert_locations(Bundle, nil)) || filelib:is_regular(Bundle)].
+
+%% Serves a fresh bare repository, `/origin.git', with a commit on main.
+http_repo(Name) ->
+  Dir  = "/tmp/egit_http/" ++ Name,
+  Root = filename:join(Dir, "srv"),
+  file:del_dir_r(Dir),
+  ok   = filelib:ensure_path(Root),
+  sh(Root, "git init -q --bare origin.git && git -C origin.git symbolic-ref HEAD refs/heads/main"
+           " && git -C origin.git config http.receivepack true"),
+  local_repo(filename:join(Dir, "seed")),
+  sh(filename:join(Dir, "seed"), "git push -q ../srv/origin.git HEAD:refs/heads/main"),
+  {Port, Server} = git_http_server:start(Root),
+  {Dir, "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/origin.git", Server}.
+
+%% The headers of every request received so far.
+http_requests() ->
+  receive {git_http, _Method, _Path, Headers} -> [Headers | http_requests()]
+  after 0 -> []
+  end.
+
+%% The progress messages for `Ref' received so far, in order.
+progress(Ref) ->
+  receive {egit_progress, Ref, Op, Counts} -> [{Op, Counts} | progress(Ref)]
+  after 0 -> []
+  end.
+
+assert_complete(Msgs, Op) ->
+  ?assertNotEqual([], Msgs),
+  [?assertMatch({Op, #{done := _, total := _, bytes := _}}, M) || M <- Msgs],
+  ?assert(lists:any(fun({_, #{total := T}}) -> T > 0 end, Msgs)),
+  {_, #{done := Done, total := Total}} = lists:last(Msgs),
+  ?assertEqual(Total, Done).
+
+local_repo(Dir) ->
+  file:del_dir_r(Dir),
+  R  = git:init(Dir),
+  ok = git:config_set(R, "user.name",  "egit"),
+  ok = git:config_set(R, "user.email", "egit@example.com"),
+  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
+  R.
+
+commit_file(R, Dir, File, Data, Message) ->
+  ok = file:write_file(filename:join(Dir, File), Data),
+  git:add(R, File),
+  git:commit(R, Message).
+
+sh(Dir, Cmd) ->
+  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
+
 last_test() ->
   %% Delete the directory if test cases succeeded
+  file:del_dir_r("/tmp/egit_http"),
   file:del_dir_r("/tmp/egit").
 
 has_branch(R, Name) ->
