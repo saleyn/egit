@@ -27,6 +27,7 @@ Documentation: https://hexdocs.pm/egit
 - Pull from remote
 - Push to remote
 - List/add/delete/rename/set-url on remotes
+- Extra HTTP headers and transfer progress on clone, fetch, pull and push
 
 ### Branch Management
 - List branches (local/remote/all with filters)
@@ -55,6 +56,7 @@ Documentation: https://hexdocs.pm/egit
 
 ### Configuration
 - Get/set configuration at various levels (system/global/local/app/default)
+- Set the CA certificates used to verify HTTPS remotes
 
 ### Tagging
 - List/create/delete tags
@@ -82,7 +84,7 @@ Documentation: https://hexdocs.pm/egit
 | Commit | commit, lookup, rev-parse, rev-list, cherry-pick |
 | Analysis | blame, describe, reflog, diff |
 | Tag | create, delete, list |
-| Configuration | get, set |
+| Configuration | get, set, set_ssl_cert_locations |
 | Advanced | merge, revert, rebase, stash |
 | **Total** | |
 
@@ -439,6 +441,17 @@ Repo = git:clone(Url, Path, #{progress => {self(), Ref}}).
 
 Local work around the transfer (checking out after a clone, resolving
 deltas) is not reported.
+
+#### CA Certificates
+
+HTTPS remotes are verified against the CA certificates libgit2 was built to
+use. Where those are elsewhere, `set_ssl_cert_locations/2` points it at a
+bundle file, a directory of certificates, or both (`nil` for the one not
+given). The setting is process-wide, for every repository.
+
+```erlang
+ok = git:set_ssl_cert_locations("/etc/ssl/certs/ca-certificates.crt", nil).
+```
 
 #### Default Authentication
 
