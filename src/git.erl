@@ -245,6 +245,10 @@ Clone a remote repository to the local path with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see credentials types below)
+- `headers` - Extra HTTP headers, a list of binaries `<<"Name: value">>`,
+  e.g. `[<<"Authorization: Bearer ", Token/binary>>]`. libgit2 refuses a
+  malformed header, and one it sets itself (`Host`, `User-Agent`,
+  `Content-Type`...). Badarg if not a list of non-empty binaries.
 
 ### Credentials Format
 
@@ -302,6 +306,7 @@ Fetch from given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
 """.
 -spec fetch(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 fetch(Repo, Remote, Options) -> fetch_nif(Repo, fetch, to_bin(Remote), Options).
@@ -324,6 +329,7 @@ Pull from given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
 """.
 -spec pull(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 pull(Repo, Remote, Options) -> fetch_nif(Repo, pull, to_bin(Remote), Options).
@@ -353,6 +359,7 @@ Push refs to given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
 """.
 -spec push(repository(), binary()|string(), [binary()|string()], Options :: map()) ->
         ok | {error, binary()}.

@@ -42,6 +42,7 @@ static ERL_NIF_TERM ATOM_FROM;
 static ERL_NIF_TERM ATOM_FULLNAME;
 static ERL_NIF_TERM ATOM_GLOBAL;
 static ERL_NIF_TERM ATOM_HARD;
+static ERL_NIF_TERM ATOM_HEADERS;
 static ERL_NIF_TERM ATOM_HEADER;
 static ERL_NIF_TERM ATOM_HIGHEST;
 static ERL_NIF_TERM ATOM_IGNORE_SUBMODULES;
@@ -253,6 +254,7 @@ inline void init_atoms(ErlNifEnv* env)
   ATOM_XDG               = enif_make_atom(env, "xdg");
   ATOM_SOFT              = enif_make_atom(env, "soft");
   ATOM_HARD              = enif_make_atom(env, "hard");
+  ATOM_HEADERS           = enif_make_atom(env, "headers");
   ATOM_MIXED             = enif_make_atom(env, "mixed");
   ATOM_BLAME             = enif_make_atom(env, "blame");
   ATOM_DESCRIBE          = enif_make_atom(env, "describe");
