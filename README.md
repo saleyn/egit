@@ -447,7 +447,9 @@ deltas) is not reported.
 HTTPS remotes are verified against the CA certificates libgit2 was built to
 use. Where those are elsewhere, `set_ssl_cert_locations/2` points it at a
 bundle file, a directory of certificates, or both (`nil` for the one not
-given). The setting is process-wide, for every repository.
+given). The setting is process-wide, for every repository. With libgit2
+built on OpenSSL the certificates are added to its default store; on mbedTLS
+they replace it.
 
 ```erlang
 ok = git:set_ssl_cert_locations("/etc/ssl/certs/ca-certificates.crt", nil).

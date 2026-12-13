@@ -608,8 +608,9 @@ config_set(Src, Key, Val) ->
 Set the CA certificates used to verify HTTPS remotes, for the whole runtime.
 
 `File` is a bundle of PEM certificates and `Path` a directory holding one
-certificate per file; pass `nil` for the one not used. Replaces the location
-libgit2 was built with.
+certificate per file; pass `nil` for the one not used. With libgit2 built on
+OpenSSL they are added to the default store; on mbedTLS they replace it, and
+a failed call leaves no CA certificates at all.
 
 On Android 14+ the up-to-date system store is the APEX one:
 ```
