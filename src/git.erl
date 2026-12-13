@@ -59,7 +59,7 @@ git:reflog(Repo, "main")
 -export([diff/3, diff/4, merge/2, revert/2]).
 -export([rebase_init/2, rebase_next/1, rebase_finish/1, rebase_abort/1]).
 -export([stash_save/2, stash_list/1, stash_apply/2, stash_pop/2, stash_drop/2]).
--export([pack_build/4, pack_index/2]).
+-export([pack_build/4, pack_index/2, ref_set/4, ref_delete/2]).
 
 -on_load(on_load/0).
 
@@ -941,6 +941,28 @@ pack_index(Repo, Path) when is_reference(Repo) ->
   pack_index_nif(Repo, to_bin(Path)).
 
 -doc """
+Point the reference `Ref`, a full name such as
+`refs/remotes/peer/<writer>/main`, at the object `OID`, a full hex id, as
+`git update-ref` does. Neither HEAD, the index nor the working tree is touched,
+even when `Ref` is the current branch.
+
+Without `Force`, an existing `Ref` is an error. The object must be in the
+repository.
+""".
+-spec ref_set(repository(), binary()|string(), binary()|string(), boolean()) ->
+        ok | {error, binary()|atom()}.
+ref_set(Repo, Ref, OID, Force) when is_reference(Repo), is_boolean(Force) ->
+  ref_set_nif(Repo, to_bin(Ref), to_bin(OID), Force).
+
+-doc """
+Delete the reference `Ref`, a full name, as `git update-ref -d` does, without
+touching HEAD, the index or the working tree. A missing `Ref` is an error.
+""".
+-spec ref_delete(repository(), binary()|string()) -> ok | {error, binary()|atom()}.
+ref_delete(Repo, Ref) when is_reference(Repo) ->
+  ref_delete_nif(Repo, to_bin(Ref)).
+
+-doc """
 Show reference logs.
 Returns a list of {OID, Message, Author, Time} tuples.
 """.
@@ -1132,6 +1154,13 @@ pack_build_nif(Repo, Wants, Haves, Path)
   ?NOT_LOADED_ERROR.
 
 pack_index_nif(Repo, Path) when is_reference(Repo), is_binary(Path) ->
+  ?NOT_LOADED_ERROR.
+
+ref_set_nif(Repo, Ref, OID, Force)
+    when is_reference(Repo), is_binary(Ref), is_binary(OID), is_boolean(Force) ->
+  ?NOT_LOADED_ERROR.
+
+ref_delete_nif(Repo, Ref) when is_reference(Repo), is_binary(Ref) ->
   ?NOT_LOADED_ERROR.
 
 config_get_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(Key) ->
