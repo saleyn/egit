@@ -13,6 +13,7 @@ static ERL_NIF_TERM ATOM_BARE;
 static ERL_NIF_TERM ATOM_BLOB;
 static ERL_NIF_TERM ATOM_BRANCH;
 static ERL_NIF_TERM ATOM_CHMOD_CALLS;
+static ERL_NIF_TERM ATOM_CLOSED;
 static ERL_NIF_TERM ATOM_COMMIT;
 static ERL_NIF_TERM ATOM_COMMITS;
 static ERL_NIF_TERM ATOM_COMMITTER;
@@ -154,6 +155,7 @@ inline void init_atoms(ErlNifEnv* env)
   ATOM_BLOB              = enif_make_atom(env, "blob");
   ATOM_BRANCH            = enif_make_atom(env, "branch");
   ATOM_CHMOD_CALLS       = enif_make_atom(env, "chmod_calls");
+  ATOM_CLOSED            = enif_make_atom(env, "closed");
   ATOM_COMMIT            = enif_make_atom(env, "commit");
   ATOM_COMMITS           = enif_make_atom(env, "commits");
   ATOM_COMMITTER         = enif_make_atom(env, "committer");

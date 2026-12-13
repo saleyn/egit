@@ -61,6 +61,13 @@ git:reflog(Repo, "main")
 
 -on_load(on_load/0).
 
+-doc """
+A repository handle, returned by `init/1,2`, `clone/2,3` and `open/1`.
+
+The handle belongs to the process that opened the repository. Other
+processes may use it while that process lives. When it exits, the
+repository is closed: calls on the handle then return `{error, closed}`.
+""".
 -type repository() :: reference().
 -type commit_opt() ::
   encoding    |
@@ -205,6 +212,8 @@ on_load() ->
 -doc """
 Init a repository.
 See: `init/2`.
+
+The handle belongs to the calling process: see `t:repository/0`.
 """.
 -spec init(binary()|string()) -> repository().
 init(Path) -> init(Path, []).
@@ -215,12 +224,18 @@ If `Opts' list contains `bare', a Git repository without a working
 directory is created at the pointed path.
 Otherwise, the provided path will be considered as the working
 directory into which the .git directory will be created.
+
+The handle belongs to the calling process: see `t:repository/0`.
 """.
 -spec init(binary()|string(), [bare]) -> repository().
 init(Path, Opts) ->
   init_nif(to_bin(Path), Opts).
 
--doc "Clone a remote repository to the local path".
+-doc """
+Clone a remote repository to the local path.
+
+The handle belongs to the calling process: see `t:repository/0`.
+""".
 -spec clone(binary()|string(), binary()|string()) -> repository().
 clone(URL, Path)    -> clone_nif(to_bin(URL), to_bin(Path)).
 
@@ -260,7 +275,11 @@ Credentials can be provided as:
 -spec clone(binary()|string(), binary()|string(), Options :: map()) -> repository().
 clone(URL, Path, Options) -> clone_nif(to_bin(URL), to_bin(Path), Options).
 
--doc "Open a local git repository".
+-doc """
+Open a local git repository.
+
+The handle belongs to the calling process: see `t:repository/0`.
+""".
 -spec open(binary()|string()) -> repository().
 open(Path)          -> open_nif(to_bin(Path)).
 
@@ -1089,6 +1108,56 @@ init_test_() ->
     ?_assert(filelib:is_regular("/tmp/egit_repo/HEAD")),
     ?_assertEqual(ok, file:del_dir_r("/tmp/egit_repo"))
   ].
+
+%% Once the process that opened a repository exits, the repository is closed:
+%% a process still holding the handle gets {error, closed}.
+owner_exit_test() ->
+  Dir = "/tmp/egit_owner_repo",
+  {Owner, R} = open_in_owner(Dir),
+  ?assertMatch(#{}, git:status(R)),
+  stop_owner(Owner),
+  ?assertEqual({error, closed}, wait_closed(R, 100)),
+  ?assertEqual({error, closed}, git:list_branches(R, [])),
+  ?assertEqual({error, closed}, git:config_get(R, "core.bare")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Calls running in other processes when the owner exits either complete or
+%% get {error, closed}: the repository is never freed under a running call.
+owner_exit_under_load_test() ->
+  Dir = "/tmp/egit_owner_load_repo",
+  {Owner, R} = open_in_owner(Dir),
+  Workers = [spawn_monitor(fun() -> exit(status_loop(R, 0)) end) || _ <- lists:seq(1, 4)],
+  timer:sleep(20),
+  stop_owner(Owner),
+  Results = [receive {'DOWN', M, process, P, Res} -> Res end || {P, M} <- Workers],
+  ?assertMatch([{closed, _}, {closed, _}, {closed, _}, {closed, _}], Results),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+open_in_owner(Dir) ->
+  file:del_dir_r(Dir),
+  Self  = self(),
+  Owner = spawn(fun() -> Self ! {repo, git:init(Dir)}, receive stop -> ok end end),
+  receive {repo, R} -> {Owner, R} end.
+
+stop_owner(Owner) ->
+  M = monitor(process, Owner),
+  Owner ! stop,
+  receive {'DOWN', M, process, Owner, _} -> ok end.
+
+%% The repository is closed by the owner's exit, not necessarily before the
+%% 'DOWN' message arrives.
+wait_closed(R, 0) -> git:status(R);
+wait_closed(R, N) ->
+  case git:status(R) of
+    {error, closed} = Closed -> Closed;
+    _                        -> timer:sleep(10), wait_closed(R, N-1)
+  end.
+
+status_loop(R, N) ->
+  case git:status(R) of
+    #{}             -> status_loop(R, N+1);
+    {error, closed} -> {closed, N}
+  end.
 
 clone_test_() ->
   %% Network-bound (clones from GitHub over whatever transport local git

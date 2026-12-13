@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <tuple>
 #include <string>
 #include <memory>
@@ -19,6 +21,13 @@
 
 static ErlNifResourceType* GIT_REPO_RESOURCE;
 
+// A repository opened by a NIF, owned by the Erlang resource that wraps it.
+//
+// The repository is closed when the process that opened it exits
+// (resource_down), while other processes may still hold the resource. A NIF
+// using the repository holds it open with RepoRef, so that closing never frees
+// it under a running NIF: the last one to leave frees it, and later calls get
+// {error, closed}.
 struct GitRepoPtr {
   static GitRepoPtr* create(git_repository* p) {
     auto rp = static_cast<GitRepoPtr*>(enif_alloc_resource(GIT_REPO_RESOURCE, sizeof(GitRepoPtr)));
@@ -34,18 +43,10 @@ struct GitRepoPtr {
     return rp;
   }
 
-  ~GitRepoPtr() {
-    if (m_ptr) {
-      #ifdef NIF_DEBUG
-      fprintf(stderr, "=egit=> Releasing repository pointer %p (%p) [%d]\r\n", m_ptr, this, __LINE__);
-      #endif
-      git_repository_free(m_ptr);
-      m_ptr = nullptr;
-    }
-  }
+  ~GitRepoPtr() { free_repo(); }
 
-  git_repository const* get() const { return m_ptr; }
-  git_repository*       get()       { return m_ptr; }
+  git_repository const* get() const { return m_ptr.load(); }
+  git_repository*       get()       { return m_ptr.load(); }
 
   ERL_NIF_TERM to_enif_resource(ErlNifEnv* env) {
     ERL_NIF_TERM resource = enif_make_resource(env, (void*)this);
@@ -58,10 +59,46 @@ struct GitRepoPtr {
     return resource;
   }
 
+  // The owner exited: no NIF may use the repository from now on. It is freed
+  // here if no NIF is using it, or else by the last one to leave.
+  void close() {
+    if ((m_state.fetch_or(CLOSED) & ~CLOSED) == 0)
+      free_repo();
+  }
+
+  // A NIF starts using the repository: false if it is closed.
+  bool enter() {
+    if (m_state.fetch_add(1) & CLOSED) [[unlikely]] {
+      leave();
+      return false;
+    }
+    return true;
+  }
+
+  // A NIF is done with the repository.
+  void leave() {
+    if (m_state.fetch_sub(1) == (CLOSED | 1))
+      free_repo();
+  }
+
 private:
   GitRepoPtr(git_repository* p) : m_ptr(p) {}
 
-  git_repository* m_ptr;
+  // Frees the repository once, whichever of close(), leave() and the
+  // destructor gets there first.
+  void free_repo() {
+    if (auto p = m_ptr.exchange(nullptr)) {
+      #ifdef NIF_DEBUG
+      fprintf(stderr, "=egit=> Releasing repository pointer %p (%p) [%d]\r\n", p, this, __LINE__);
+      #endif
+      git_repository_free(p);
+    }
+  }
+
+  static constexpr uint32_t CLOSED = 1u << 31;
+
+  std::atomic<git_repository*> m_ptr;
+  std::atomic<uint32_t>        m_state{0};  // CLOSED, and the NIFs using it
 };
 
 /*
@@ -316,3 +353,34 @@ inline ERL_NIF_TERM make_list(ErlNifEnv* env, std::vector<ERL_NIF_TERM>& v) {
   return v.empty() ? enif_make_list(env, 0)
                    : enif_make_list_from_array(env, &v.front(), v.size());
 }
+
+// Holds a repository open for the duration of a NIF call. False when the
+// term is not a repository (error() raises badarg) or when the repository was
+// closed (error() is {error, closed}).
+class RepoRef {
+public:
+  RepoRef() = default;
+  RepoRef(ErlNifEnv* env, ERL_NIF_TERM term) { acquire(env, term); }
+  RepoRef(RepoRef const&) = delete;
+  RepoRef& operator=(RepoRef const&) = delete;
+  ~RepoRef() { if (m_repo) m_repo->leave(); }
+
+  bool acquire(ErlNifEnv* env, ERL_NIF_TERM term) {
+    GitRepoPtr* rp;
+    if (!enif_get_resource(env, term, GIT_REPO_RESOURCE, (void**)&rp)) [[unlikely]]
+      m_error = enif_make_badarg(env);
+    else if (!rp->enter()) [[unlikely]]
+      m_error = make_error(env, ATOM_CLOSED);
+    else
+      m_repo = rp;
+    return m_repo;
+  }
+
+  explicit operator bool() const { return m_repo; }
+  GitRepoPtr* operator->()       { return m_repo; }
+  ERL_NIF_TERM error()     const { return m_error; }
+
+private:
+  GitRepoPtr*  m_repo  = nullptr;
+  ERL_NIF_TERM m_error = 0;
+};
