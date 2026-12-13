@@ -144,6 +144,7 @@ static ERL_NIF_TERM ATOM_PROGRESS;
 static ERL_NIF_TERM ATOM_EGIT_PROGRESS;
 static ERL_NIF_TERM ATOM_TOTAL;
 static ERL_NIF_TERM ATOM_BYTES;
+static ERL_NIF_TERM ATOM_ALLOW_EMPTY;
 
 inline void init_atoms(ErlNifEnv* env)
 {
@@ -291,4 +292,5 @@ inline void init_atoms(ErlNifEnv* env)
   ATOM_EGIT_PROGRESS     = enif_make_atom(env, "egit_progress");
   ATOM_TOTAL             = enif_make_atom(env, "total");
   ATOM_BYTES             = enif_make_atom(env, "bytes");
+  ATOM_ALLOW_EMPTY       = enif_make_atom(env, "allow_empty");
 }

@@ -42,7 +42,7 @@ git:reflog(Repo, "main")
 -export([init/1, init/2, clone/2, clone/3, open/1, fetch/1, fetch/2, fetch/3,
          pull/1, pull/2, pull/3, push/1, push/2, push/3, push/4, commit_lookup/3]).
 -export([cat_file/2, cat_file/3, checkout/2, checkout/3]).
--export([add_all/1, add/2, add/3, commit/2,
+-export([add_all/1, add/2, add/3, commit/2, commit/3,
          rev_parse/2, rev_parse/3, rev_list/3]).
 -export([config_get/2, config_set/3]).
 -export([set_ssl_cert_locations/2]).
@@ -81,6 +81,19 @@ repository is closed: calls on the handle then return `{error, closed}`.
   header      |
   tree_id.
 -type commit_opts()     :: [commit_opt()].
+
+-doc """
+A commit's author or committer: a name and an email, and optionally the time,
+in seconds since the epoch (now when absent), and its offset from UTC in
+seconds, a whole number of minutes (0 when absent). `commit_lookup/3` returns
+the `time` and `time_offset` to pass back.
+""".
+-type signature()       :: {Name :: binary()|string(), Email :: binary()|string()} |
+                           {Name :: binary()|string(), Email :: binary()|string(),
+                            Time :: integer()} |
+                           {Name :: binary()|string(), Email :: binary()|string(),
+                            Time :: integer(), OffsetSeconds :: integer()}.
+-type commit_sign_opt() :: {author, signature()} | {committer, signature()} | {allow_empty, boolean()}.
 -type cat_file_opt()    :: type | size | {abbrev, pos_integer()}.
 -type cat_file_opts()   :: [cat_file_opt()].
 -type checkout_opt()    :: force | verbose | perf.
@@ -185,6 +198,7 @@ Status function options
 -export_type([repository/0, commit_opts/0, cat_file_opt/0, checkout_opts/0, checkout_stats/0]).
 -export_type([rev_parse_opts/0, rev_list_opts/0, tag_opts/0, status_opts/0]).
 -export_type([list_index_opts/0, list_index_entry/0]).
+-export_type([signature/0]).
 
 -define(LIBNAME, ?MODULE).
 -define(NOT_LOADED_ERROR,
@@ -505,6 +519,29 @@ cherry-pick's message is dropped, and no commit is made.
         {ok, OID::binary()|nil} | {error, binary()|atom()}.
 commit(_Repo, Comment) ->
   commit_nif(_Repo, to_bin(Comment)).
+
+-doc """
+Commit staged changes, as `commit/2`, with the given author and committer.
+
+Opts is a list of:
+
+- `{author, Signature}` - the commit's author
+- `{committer, Signature}` - the commit's committer
+- `{allow_empty, true}` - commit even when nothing is staged: a commit with
+  HEAD's tree, carrying only its message (`git commit --allow-empty`)
+
+Either one defaults to the repository's signature (`user.name`, `user.email`)
+at the current time. To keep another writer's commit as its own, pass its
+author, with its `time` and `time_offset` from `commit_lookup/3`.
+""".
+-spec commit(repository(), binary()|string(), [commit_sign_opt()]) ->
+        {ok, OID::binary()|nil} | {error, binary()|atom()}.
+commit(Repo, Comment, Opts) when is_list(Opts) ->
+  commit_nif(Repo, to_bin(Comment), [commit_opt(O) || O <- Opts]).
+
+commit_opt({allow_empty, _} = Opt) -> Opt;
+commit_opt({K, Sig})               -> {K, sign_to_bin(Sig)};
+commit_opt(Other)                  -> erlang:error(badarg, [Other]).
 
 -doc """
 Reverse parse a reference.
@@ -1043,6 +1080,9 @@ to_bin(B) when is_list(B)   -> list_to_binary(B).
 nil_or_bin(nil) -> nil;
 nil_or_bin(B)   -> to_bin(B).
 
+sign_to_bin(Sig) when is_tuple(Sig), tuple_size(Sig) >= 2 ->
+  setelement(2, setelement(1, Sig, to_bin(element(1, Sig))), to_bin(element(2, Sig))).
+
 init_nif(Path, Opts) when is_binary(Path), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
@@ -1084,6 +1124,9 @@ checkout_nif(Repo, Revision, Opts) when is_reference(Repo), is_binary(Revision),
   ?NOT_LOADED_ERROR.
 
 commit_nif(Repo, Comment) when is_reference(Repo), is_binary(Comment) ->
+  ?NOT_LOADED_ERROR.
+
+commit_nif(Repo, Comment, Opts) when is_reference(Repo), is_binary(Comment), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
 commit_lookup_nif(Repo, OID, Opts) when is_reference(Repo), is_binary(OID), is_list(Opts) ->

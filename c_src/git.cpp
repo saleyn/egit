@@ -448,7 +448,7 @@ static ERL_NIF_TERM add_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
 static ERL_NIF_TERM commit_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
-  assert(argc == 2);
+  assert(argc == 2 || argc == 3);
 
   RepoRef repo(env, argv[0]);
   if (!repo) [[unlikely]]
@@ -458,7 +458,40 @@ static ERL_NIF_TERM commit_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
     return enif_make_badarg(env);
 
-  return lg2_commit(env, repo->get(), bin_to_str(bin));
+  SmartPtr<git_signature> author(git_signature_free), committer(git_signature_free);
+  bool allow_empty = false;
+
+  if (argc == 3) {
+    ERL_NIF_TERM        opt, opts = argv[2];
+    int                 arity;
+    const ERL_NIF_TERM* kv;
+
+    while (enif_get_list_cell(env, opts, &opt, &opts)) {
+      if (!enif_get_tuple(env, opt, &arity, &kv) || arity != 2) [[unlikely]]
+        return raise_badarg_exception(env, opt);
+
+      if (enif_is_identical(kv[0], ATOM_ALLOW_EMPTY)) {
+        if      (enif_is_identical(kv[1], ATOM_TRUE))  allow_empty = true;
+        else if (enif_is_identical(kv[1], ATOM_FALSE)) allow_empty = false;
+        else [[unlikely]]
+          return raise_badarg_exception(env, opt);
+        continue;
+      }
+
+      SmartPtr<git_signature>* sig;
+      if      (enif_is_identical(kv[0], ATOM_AUTHOR))    sig = std::addressof(author);
+      else if (enif_is_identical(kv[0], ATOM_COMMITTER)) sig = std::addressof(committer);
+      else [[unlikely]]
+        return raise_badarg_exception(env, opt);
+
+      SmartPtr<git_signature> parsed(git_signature_free, parse_signature(env, kv[1]));
+      if (!parsed) [[unlikely]]
+        return raise_badarg_exception(env, opt);
+      sig->swap(parsed);
+    }
+  }
+
+  return lg2_commit(env, repo->get(), bin_to_str(bin), author.get(), committer.get(), allow_empty);
 }
 
 static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -1054,6 +1087,7 @@ static ErlNifFunc git_funcs[] =
 
   // Commit operations - filesystem I/O to write objects
   {"commit_nif",        2, commit_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"commit_nif",        3, commit_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
 
   // Commit lookup - reads object database from filesystem
   {"commit_lookup_nif", 3, commit_lookup_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},
