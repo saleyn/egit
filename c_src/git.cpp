@@ -50,6 +50,7 @@ namespace std { using namespace fmt; }
 #include "git_network.hpp"
 #include "git_pack.hpp"
 #include "git_ref.hpp"
+#include "git_worktree.hpp"
 
 static ERL_NIF_TERM to_monitored_resource(ErlNifEnv* env, git_repository* p)
 {
@@ -529,6 +530,25 @@ static ERL_NIF_TERM ref_delete_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM 
     return raise_badarg_exception(env, argv[1]);
 
   return lg2_ref_delete(env, repo->get(), name);
+}
+
+static ERL_NIF_TERM worktree_add_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+  assert(argc == 4);
+
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
+
+  std::string name, path, branch;
+  if (!term_to_str(env, argv[1], name) || name.empty()) [[unlikely]]
+    return raise_badarg_exception(env, argv[1]);
+  if (!term_to_str(env, argv[2], path) || path.empty()) [[unlikely]]
+    return raise_badarg_exception(env, argv[2]);
+  if (!term_to_str(env, argv[3], branch) || branch.empty()) [[unlikely]]
+    return raise_badarg_exception(env, argv[3]);
+
+  return lg2_worktree_add(env, repo->get(), name, path, branch);
 }
 
 static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -1130,6 +1150,7 @@ static ErlNifFunc git_funcs[] =
   {"pack_index_nif",    2, pack_index_nif,    ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"ref_set_nif",       4, ref_set_nif,       ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"ref_delete_nif",    2, ref_delete_nif,    ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"worktree_add_nif",  4, worktree_add_nif,  ERL_NIF_DIRTY_JOB_IO_BOUND},
 
   // Commit lookup - reads object database from filesystem
   {"commit_lookup_nif", 3, commit_lookup_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},

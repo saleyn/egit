@@ -59,7 +59,7 @@ git:reflog(Repo, "main")
 -export([diff/3, diff/4, merge/2, revert/2]).
 -export([rebase_init/2, rebase_next/1, rebase_finish/1, rebase_abort/1]).
 -export([stash_save/2, stash_list/1, stash_apply/2, stash_pop/2, stash_drop/2]).
--export([pack_build/4, pack_index/2, ref_set/4, ref_delete/2]).
+-export([pack_build/4, pack_index/2, ref_set/4, ref_delete/2, worktree_add/4]).
 
 -on_load(on_load/0).
 
@@ -963,6 +963,18 @@ ref_delete(Repo, Ref) when is_reference(Repo) ->
   ref_delete_nif(Repo, to_bin(Ref)).
 
 -doc """
+Add a linked worktree at `Path`, named `Name` (its directory under
+`.git/worktrees/`), with the existing local branch `Branch` checked out, as
+`git worktree add <Path> <Branch>`. `Path` must not exist, or be an empty
+directory, and `Branch` must not be checked out elsewhere. The worktree is
+then opened as a repository of its own, its commits going to `Branch`.
+""".
+-spec worktree_add(repository(), binary()|string(), binary()|string(), binary()|string()) ->
+        ok | {error, binary()|atom()}.
+worktree_add(Repo, Name, Path, Branch) when is_reference(Repo) ->
+  worktree_add_nif(Repo, to_bin(Name), to_bin(Path), to_bin(Branch)).
+
+-doc """
 Show reference logs.
 Returns a list of {OID, Message, Author, Time} tuples.
 """.
@@ -1158,6 +1170,10 @@ pack_index_nif(Repo, Path) when is_reference(Repo), is_binary(Path) ->
 
 ref_set_nif(Repo, Ref, OID, Force)
     when is_reference(Repo), is_binary(Ref), is_binary(OID), is_boolean(Force) ->
+  ?NOT_LOADED_ERROR.
+
+worktree_add_nif(Repo, Name, Path, Branch)
+    when is_reference(Repo), is_binary(Name), is_binary(Path), is_binary(Branch) ->
   ?NOT_LOADED_ERROR.
 
 ref_delete_nif(Repo, Ref) when is_reference(Repo), is_binary(Ref) ->
