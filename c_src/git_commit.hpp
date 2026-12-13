@@ -49,7 +49,39 @@ static bool has_changes(git_repository* repo, git_index* index)
   return diff_count;
 }
 
-ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const& comment)
+// A signature from {Name, Email}, {Name, Email, Time} or
+// {Name, Email, Time, OffsetSeconds}; Time in seconds since the epoch,
+// now when absent. Null on anything else.
+static git_signature* parse_signature(ErlNifEnv* env, ERL_NIF_TERM term)
+{
+  int                 arity;
+  const ERL_NIF_TERM* elems;
+  std::string         name, email;
+  ErlNifSInt64        time   = 0;
+  int                 offset = 0;
+
+  if (!enif_get_tuple(env, term, &arity, &elems) || arity < 2 || arity > 4 ||
+      !term_to_str(env, elems[0], name) || !term_to_str(env, elems[1], email))
+    return nullptr;
+  if (arity >= 3 && !enif_get_int64(env, elems[2], &time))
+    return nullptr;
+  if (arity == 4 && (!enif_get_int(env, elems[3], &offset) || offset % 60 != 0))
+    return nullptr;
+
+  git_signature* sig = nullptr;
+  auto res = arity == 2
+    ? git_signature_now(&sig, name.c_str(), email.c_str())
+    : git_signature_new(&sig, name.c_str(), email.c_str(), git_time_t(time), offset / 60);
+
+  return res == GIT_OK ? sig : nullptr;
+}
+
+// Author and committer default to the repository's signature when null.
+// Nothing staged is {ok, nil}, unless allow_empty: then a commit with HEAD's
+// tree.
+ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const& comment,
+                        git_signature const* author = nullptr, git_signature const* committer = nullptr,
+                        bool allow_empty = false)
 {
   SmartPtr<git_object> parent(git_object_free);
   SmartPtr<git_commit> parent_commit(git_commit_free);
@@ -77,11 +109,11 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
   if (git_tree_lookup(&tree, repo, &tree_oid) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Error looking up tree");
 
-  if (!has_changes(repo, index))
+  if (!allow_empty && !has_changes(repo, index))
     return enif_make_tuple2(env, ATOM_OK, ATOM_NIL);
 
   SmartPtr<git_signature> signature(git_signature_free);
-  if (git_signature_default(&signature, repo) != GIT_OK) [[unlikely]]
+  if ((!author || !committer) && git_signature_default(&signature, repo) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Error creating signature");
 
   git_oid commit_oid;
@@ -89,7 +121,8 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
   const git_commit* parents[] = { parent_commit.get() };
 
   if (git_commit_create(
-        &commit_oid, repo, "HEAD", signature, signature, nullptr,
+        &commit_oid, repo, "HEAD",
+        author ? author : signature.get(), committer ? committer : signature.get(), nullptr,
         comment.c_str(), tree, parent ? 1 : 0, parents) != GIT_OK) [[unlikely]]
     return make_git_error(env, git_error_last() ? "" : "Error creating commit");
 
