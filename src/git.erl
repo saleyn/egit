@@ -44,7 +44,7 @@ git:reflog(Repo, "main")
 -export([cat_file/2, cat_file/3, checkout/2, checkout/3]).
 -export([add_all/1, add/2, add/3, commit/2, commit/3,
          rev_parse/2, rev_parse/3, rev_list/3]).
--export([config_get/2, config_set/3]).
+-export([config_get/2, config_set/3, config_delete/2]).
 -export([branch_create/2, branch_create/3]).
 -export([branch_rename/3, branch_rename/4,  branch_delete/2]).
 -export([list_branches/1, list_branches/2,  list_index/1, list_index/2]).
@@ -606,6 +606,19 @@ config_set(Src, Key, Val) ->
   config_set_nif(Src, to_bin(Key), to_bin(Val)).
 
 -doc """
+Delete a git configuration value: `{error, not_found}` when it is not set.
+Example:
+```
+1> git:config_delete(R, "user.name").
+ok
+```
+""".
+-spec config_delete(cfg_source(), binary()|string()) ->
+        ok | {error, binary()|atom()}.
+config_delete(Src, Key) ->
+  config_delete_nif(Src, to_bin(Key)).
+
+-doc """
 Create a branch
 See: `git:branch_create/3`.
 """.
@@ -1043,6 +1056,9 @@ config_get_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(K
   ?NOT_LOADED_ERROR.
 
 config_set_nif(Src, Key, Val) when is_reference(Src) orelse is_atom(Src), is_binary(Key), is_binary(Val) ->
+  ?NOT_LOADED_ERROR.
+
+config_delete_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(Key) ->
   ?NOT_LOADED_ERROR.
 
 remote_nif(Repo, _Op, Name, Opts) when is_reference(Repo), is_binary(Name), is_list(Opts) ->

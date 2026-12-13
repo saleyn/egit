@@ -1,11 +1,12 @@
 //-----------------------------------------------------------------------------
-// libgit2 "config" - perform git get/set config
+// libgit2 "config" - perform git get/set/delete config
 //-----------------------------------------------------------------------------
 #pragma once
 
 #include <git2/common.h>
 
-ERL_NIF_TERM lg2_config(ErlNifEnv* env, ERL_NIF_TERM src, ERL_NIF_TERM kk, ERL_NIF_TERM vv)
+// Gets kk when vv is 0, sets it to vv otherwise; deletes it when del.
+ERL_NIF_TERM lg2_config(ErlNifEnv* env, ERL_NIF_TERM src, ERL_NIF_TERM kk, ERL_NIF_TERM vv, bool del = false)
 {
   git_config_level_t level = git_config_level_t(GIT_CONFIG_HIGHEST_LEVEL-1);
   GitRepoPtr*        repo  = nullptr;
@@ -52,7 +53,15 @@ ERL_NIF_TERM lg2_config(ErlNifEnv* env, ERL_NIF_TERM src, ERL_NIF_TERM kk, ERL_N
 
   std::string k = bin_to_str(key);
 
-  if (vv) {
+  if (del) {
+    auto err = git_config_delete_entry(cfg, k.c_str());
+
+    if (err == GIT_ENOTFOUND)
+      return make_error(env, ATOM_NOT_FOUND);
+    return err < 0
+      ? make_git_error(env, std::format("Unable to delete configuration {}", k))
+      : ATOM_OK;
+  } else if (vv) {
     std::string v = bin_to_str(val);
 
     return git_config_set_string(cfg, k.c_str(), v.c_str()) < 0
