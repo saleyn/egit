@@ -66,6 +66,11 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
   if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Could not open repository index");
 
+  // The index is cached with the repository: read it again if another
+  // process (git itself) changed it, or its tree would be committed.
+  if (git_index_read(index, 0) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Could not read repository index");
+
   git_oid tree_oid;
   if (git_index_write_tree(&tree_oid, index) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Could not write tree");

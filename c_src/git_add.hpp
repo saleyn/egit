@@ -112,6 +112,10 @@ ERL_NIF_TERM lg2_add(ErlNifEnv* env, git_repository* repo, ERL_NIF_TERM file_spe
   if (git_repository_index(&index, repo) != GIT_OK)
     return make_git_error(env, "Could not open repository index");
 
+  // Cached with the repository: read again if changed on disk since.
+  if (git_index_read(index, 0) != GIT_OK)
+    return make_git_error(env, "Could not read repository index");
+
   // Setup a callback if the requested options need it
   matched_cb = &visit_matched_cb;
 
