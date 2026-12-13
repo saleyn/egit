@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <tuple>
 #include <string>
 #include <memory>
@@ -239,10 +240,19 @@ inline std::string atom_to_str(ErlNifEnv* env, ERL_NIF_TERM atom) {
 }
 
 #ifdef HAVE_SRCLOC
+// The file name without its directories. Not basename(3): glibc and bionic
+// declare a GNU one in <string.h>, Darwin only the POSIX one in <libgen.h>,
+// which takes a non-const char*.
+inline const char* src_file_name(const char* path)
+{
+  const char* slash = strrchr(path, '/');
+  return slash ? slash + 1 : path;
+}
+
 inline ERL_NIF_TERM src_info(ErlNifEnv* env, const std::source_location& loc)
 {
   char buf[128];
-  snprintf(buf, sizeof(buf), "%s:%d", basename(loc.file_name()), loc.line());
+  snprintf(buf, sizeof(buf), "%s:%d", src_file_name(loc.file_name()), loc.line());
   return make_binary(env, buf);
 }
 #endif
@@ -264,7 +274,7 @@ inline ERL_NIF_TERM fmt_git_error(ErlNifEnv* env, std::string const& pfx
     delim = ": ";
 
 #ifdef HAVE_SRCLOC
-  snprintf(buf, sizeof(buf), "%s%s%s [%s:%d]", pfx.c_str(), delim, err, basename(loc.file_name()), loc.line());
+  snprintf(buf, sizeof(buf), "%s%s%s [%s:%d]", pfx.c_str(), delim, err, src_file_name(loc.file_name()), loc.line());
 #else
   snprintf(buf, sizeof(buf), "%s%s%s", pfx.c_str(), delim, err);
 #endif
