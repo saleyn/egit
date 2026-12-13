@@ -73,7 +73,7 @@ static ERL_NIF_TERM to_monitored_resource(ErlNifEnv* env, git_repository* p)
     #ifdef NIF_DEBUG
     fprintf(stderr, "=egit=> Freeing repo %p (result=%d) [%d]\r\n", rp, result, __LINE__);
     #endif
-    git_repository_free(p);
+    enif_release_resource(rp); // Its destructor frees the repository
 
     if (result > 0) {
       // Process no longer alive
@@ -101,9 +101,9 @@ commit_lookup_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bsha;
 
@@ -271,9 +271,9 @@ static ERL_NIF_TERM open_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
 
 static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   const char* fetch_or_pull = nullptr;
 
@@ -339,9 +339,9 @@ static ERL_NIF_TERM cat_file_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM ar
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -359,9 +359,9 @@ static ERL_NIF_TERM checkout_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM ar
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -379,9 +379,9 @@ static ERL_NIF_TERM add_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   if (!enif_is_list(env, argv[1]) || !enif_is_list(env, argv[2])) [[unlikely]]
     return enif_make_badarg(env);
@@ -393,9 +393,9 @@ static ERL_NIF_TERM commit_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -409,9 +409,9 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   assert(argc >= 3 && argc <= 4);
 
   // Parse options
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   std::string sremote = "origin";
 
@@ -471,9 +471,9 @@ static ERL_NIF_TERM rev_parse_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM a
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -489,9 +489,9 @@ static ERL_NIF_TERM rev_list_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM ar
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   if (!enif_is_list(env, argv[1])) [[unlikely]]
     return enif_make_badarg(env);
@@ -516,9 +516,9 @@ static ERL_NIF_TERM branch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc >= 3 && argc <= 4);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ERL_NIF_TERM op = argv[1];
 
@@ -529,9 +529,9 @@ static ERL_NIF_TERM list_branches_nif(ErlNifEnv* env, int argc, const ERL_NIF_TE
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_branch_list(env, repo->get(), argv[1]);
 }
@@ -540,9 +540,9 @@ static ERL_NIF_TERM list_index_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM 
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   if (!enif_is_list(env, argv[1])) [[unlikely]]
     return enif_make_badarg(env);
@@ -554,9 +554,9 @@ static ERL_NIF_TERM remote_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 4);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ERL_NIF_TERM op = argv[1];
 
@@ -574,9 +574,9 @@ static ERL_NIF_TERM list_remotes_nif(ErlNifEnv* env, int argc, const ERL_NIF_TER
 {
   assert(argc == 1);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_remotes_list(env, repo->get());
 }
@@ -585,9 +585,9 @@ static ERL_NIF_TERM tag_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
   assert(argc == 4);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ERL_NIF_TERM op = argv[1];
 
@@ -605,9 +605,9 @@ static ERL_NIF_TERM status_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   if (!enif_is_list(env, argv[1])) [[unlikely]]
     return enif_make_badarg(env);
@@ -619,9 +619,9 @@ static ERL_NIF_TERM reset_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   auto type = git_reset_t(0);
 
@@ -648,9 +648,9 @@ static ERL_NIF_TERM blame_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -667,9 +667,9 @@ static ERL_NIF_TERM describe_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM ar
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -686,9 +686,9 @@ static ERL_NIF_TERM cherry_pick_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -702,9 +702,9 @@ static ERL_NIF_TERM reflog_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -718,9 +718,9 @@ static ERL_NIF_TERM remove_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -734,9 +734,9 @@ static ERL_NIF_TERM move_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
 {
   assert(argc == 3);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary old_bin, new_bin;
   if (!enif_inspect_binary(env, argv[1], &old_bin) || old_bin.size == 0 ||
@@ -752,9 +752,9 @@ static ERL_NIF_TERM diff_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
 {
   assert(argc == 4);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary from_bin, to_bin;
   if (!enif_inspect_binary(env, argv[1], &from_bin) || from_bin.size == 0 ||
@@ -773,9 +773,9 @@ static ERL_NIF_TERM merge_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -789,9 +789,9 @@ static ERL_NIF_TERM revert_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -805,9 +805,9 @@ static ERL_NIF_TERM rebase_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -821,9 +821,9 @@ static ERL_NIF_TERM rebase_next_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM
 {
   assert(argc == 1);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_rebase_next(env, repo->get());
 }
@@ -832,9 +832,9 @@ static ERL_NIF_TERM rebase_finish_nif(ErlNifEnv* env, int argc, const ERL_NIF_TE
 {
   assert(argc == 1);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_rebase_finish(env, repo->get());
 }
@@ -843,9 +843,9 @@ static ERL_NIF_TERM rebase_abort_nif(ErlNifEnv* env, int argc, const ERL_NIF_TER
 {
   assert(argc == 1);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_rebase_abort(env, repo->get());
 }
@@ -854,9 +854,9 @@ static ERL_NIF_TERM stash_save_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM 
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifBinary bin;
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
@@ -870,9 +870,9 @@ static ERL_NIF_TERM stash_list_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM 
 {
   assert(argc == 1);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   return lg2_stash_list(env, repo->get());
 }
@@ -881,9 +881,9 @@ static ERL_NIF_TERM stash_apply_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifSInt64 index;
   if (!enif_get_int64(env, argv[1], &index) || index < 0) [[unlikely]]
@@ -896,9 +896,9 @@ static ERL_NIF_TERM stash_pop_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM a
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifSInt64 index;
   if (!enif_get_int64(env, argv[1], &index) || index < 0) [[unlikely]]
@@ -911,9 +911,9 @@ static ERL_NIF_TERM stash_drop_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM 
 {
   assert(argc == 2);
 
-  GitRepoPtr* repo;
-  if (!enif_get_resource(env, argv[0], GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
 
   ErlNifSInt64 index;
   if (!enif_get_int64(env, argv[1], &index) || index < 0) [[unlikely]]
@@ -931,12 +931,14 @@ static void resource_dtor(ErlNifEnv* env, void* arg)
   static_cast<GitRepoPtr*>(arg)->~GitRepoPtr();
 }
 
+// The process that opened the repository exited: close it. The resource
+// itself lives on until the last term referring to it is gone.
 static void resource_down(ErlNifEnv* env, void* obj, ErlNifPid*, ErlNifMonitor*)
 {
   #ifdef NIF_DEBUG
-  fprintf(stderr, "=egit=> Decremented resource ref %p [%d]\r\n", obj, __LINE__);
+  fprintf(stderr, "=egit=> Closing repository of resource %p [%d]\r\n", obj, __LINE__);
   #endif
-  enif_release_resource(obj);
+  static_cast<GitRepoPtr*>(obj)->close();
 }
 
 static int load(ErlNifEnv* env, void** priv_data, ERL_NIF_TERM load_info)

@@ -8,7 +8,7 @@
 ERL_NIF_TERM lg2_config(ErlNifEnv* env, ERL_NIF_TERM src, ERL_NIF_TERM kk, ERL_NIF_TERM vv)
 {
   git_config_level_t level = git_config_level_t(GIT_CONFIG_HIGHEST_LEVEL-1);
-  GitRepoPtr*        repo  = nullptr;
+  RepoRef            repo;
 
   if      (enif_is_identical(ATOM_DEFAULT, src)) level = git_config_level_t(0);
   else if (enif_is_identical(ATOM_SYSTEM,  src)) level = GIT_CONFIG_LEVEL_SYSTEM;
@@ -17,8 +17,8 @@ ERL_NIF_TERM lg2_config(ErlNifEnv* env, ERL_NIF_TERM src, ERL_NIF_TERM kk, ERL_N
   else if (enif_is_identical(ATOM_LOCAL,   src)) level = GIT_CONFIG_LEVEL_LOCAL;
   else if (enif_is_identical(ATOM_APP,     src)) level = GIT_CONFIG_LEVEL_APP;
   else if (enif_is_identical(ATOM_HIGHEST, src)) level = GIT_CONFIG_HIGHEST_LEVEL;
-  else if (!enif_get_resource(env, src, GIT_REPO_RESOURCE, (void**)&repo)) [[unlikely]]
-    return enif_make_badarg(env);
+  else if (!repo.acquire(env, src)) [[unlikely]]
+    return repo.error();
 
   if (level == git_config_level_t(GIT_CONFIG_HIGHEST_LEVEL-1) && !repo) [[unlikely]]
     return raise_badarg_exception(env, src);
