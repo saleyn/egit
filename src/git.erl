@@ -249,6 +249,12 @@ Options map can include:
   e.g. `[<<"Authorization: Bearer ", Token/binary>>]`. libgit2 refuses a
   malformed header, and one it sets itself (`Host`, `User-Agent`,
   `Content-Type`...). Badarg if not a list of non-empty binaries.
+- `progress` - `{Pid, Ref}`: while the transfer runs, `Pid` (a local
+  process) receives `{egit_progress, Ref, fetch | push, #{done => N,
+  total => N, bytes => N}}`, at most about every 100 ms and always the last
+  one before the call returns. `Ref` is any term, chosen by the caller.
+  Clone, fetch and pull report `fetch` (objects received), push `push`
+  (objects sent). Badarg if not a tuple of a local pid and a term.
 
 ### Credentials Format
 
@@ -307,6 +313,7 @@ Fetch from given remote with options.
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
 - `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec fetch(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 fetch(Repo, Remote, Options) -> fetch_nif(Repo, fetch, to_bin(Remote), Options).
@@ -330,6 +337,7 @@ Pull from given remote with options.
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
 - `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec pull(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 pull(Repo, Remote, Options) -> fetch_nif(Repo, pull, to_bin(Remote), Options).
@@ -360,6 +368,7 @@ Push refs to given remote with options.
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
 - `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec push(repository(), binary()|string(), [binary()|string()], Options :: map()) ->
         ok | {error, binary()}.

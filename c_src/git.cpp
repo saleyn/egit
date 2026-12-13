@@ -187,13 +187,14 @@ static ERL_NIF_TERM clone_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   git_clone_options clone_opts = GIT_CLONE_OPTIONS_INIT;
 
   // Parse credentials and headers from options if provided
-  ERL_NIF_TERM  credentials = 0;
-  CustomHeaders headers;
+  ERL_NIF_TERM     credentials = 0;
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_FETCH);
   if (argc == 3) {
     credentials = extract_credentials_from_options(env, argv[2]);
     if (credentials && !parse_credentials_param(env, credentials)) [[unlikely]]
       return enif_make_badarg(env);
-    if (!parse_headers(env, argv[2], headers)) [[unlikely]]
+    if (!parse_headers(env, argv[2], headers) || !progress.parse(env, argv[2])) [[unlikely]]
       return enif_make_badarg(env);
   }
 
@@ -204,8 +205,12 @@ static ERL_NIF_TERM clone_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   // SSH URL via `url.insteadOf`, which then requires *some* callback.
   set_clone_credentials_callback(env, &clone_opts, credentials);
   clone_opts.fetch_opts.custom_headers = headers.array();
+  progress.install_fetch(clone_opts.fetch_opts.callbacks);
 
-  if (git_clone(&p, surl.c_str(), spath.c_str(), &clone_opts) < 0) [[unlikely]]
+  int rc = git_clone(&p, surl.c_str(), spath.c_str(), &clone_opts);
+  progress.flush();
+
+  if (rc < 0) [[unlikely]]
     return raise_git_exception(env, "Failed to clone git repo " + surl);
 
   #ifdef NIF_DEBUG
@@ -354,8 +359,9 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   if (credentials && !parse_credentials_param(env, credentials)) [[unlikely]]
     return enif_make_badarg(env);
 
-  CustomHeaders headers;
-  if (!parse_headers(env, options, headers)) [[unlikely]]
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_FETCH);
+  if (!parse_headers(env, options, headers) || !progress.parse(env, options)) [[unlikely]]
     return enif_make_badarg(env);
 
   SmartPtr<git_remote> remote(git_remote_free);
@@ -369,11 +375,15 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
   set_fetch_credentials_callback(env, &fetch_opts, credentials);
   fetch_opts.custom_headers = headers.array();
+  progress.install_fetch(fetch_opts.callbacks);
 
-  if (git_remote_fetch(remote,
-                       NULL,              // refspecs, NULL to use the configured ones
-                       &fetch_opts,       // options
-                       fetch_or_pull) < 0) // reflog message
+  int rc = git_remote_fetch(remote,
+                            NULL,           // refspecs, NULL to use the configured ones
+                            &fetch_opts,    // options
+                            fetch_or_pull); // reflog message
+  progress.flush();
+
+  if (rc < 0)
     return make_git_error(env, "Failed to fetch from " + remote_name);
 
   return ATOM_OK;
@@ -477,11 +487,12 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   }
 
   // Parse credentials and headers from options if provided
-  ERL_NIF_TERM  credentials = 0;
-  CustomHeaders headers;
+  ERL_NIF_TERM     credentials = 0;
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_PUSH);
   if (argc == 4) {
     credentials = extract_credentials_from_options(env, argv[3]);
-    if (!parse_headers(env, argv[3], headers)) [[unlikely]]
+    if (!parse_headers(env, argv[3], headers) || !progress.parse(env, argv[3])) [[unlikely]]
       return enif_make_badarg(env);
   }
 
@@ -510,9 +521,12 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   // outright when no explicit credentials are supplied.
   set_push_credentials_callback(env, &push_opts, credentials);
   push_opts.custom_headers = headers.array();
+  progress.install_push(push_opts.callbacks);
 
-  return git_remote_push(remote, &refspecs, &push_opts) == GIT_OK
-       ? ATOM_OK : make_git_error(env, "Error pushing to " + sremote);
+  int rc = git_remote_push(remote, &refspecs, &push_opts);
+  progress.flush();
+
+  return rc == GIT_OK ? ATOM_OK : make_git_error(env, "Error pushing to " + sremote);
 }
 
 static ERL_NIF_TERM rev_parse_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])

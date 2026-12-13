@@ -413,6 +413,33 @@ Creds = [
 Repo = git:clone(Url, Path, #{credentials => Creds}).
 ```
 
+#### Transfer Progress
+
+To show how far a transfer is, pass `progress => {Pid, Ref}` on `clone/3`,
+`fetch/3`, `pull/3` and `push/4`. While the operation runs, `Pid` (any local
+process) receives
+
+```erlang
+{egit_progress, Ref, fetch | push, #{done => N, total => N, bytes => N}}
+```
+
+`Ref` is any term the caller picks to tell its operations apart, typically
+`make_ref()`. Clone, fetch and pull report `fetch`: `done` is the objects
+received out of `total`. Push reports `push`: the objects sent. `bytes` is
+what went over the wire so far. Messages are sent at most about every 100 ms,
+plus the first one and the one where `done == total`, and the last one is
+always sent before the call returns. Without the option nothing is sent.
+Badarg if `progress` is not a `{Pid, Ref}` tuple with a local pid.
+
+```erlang
+Ref = make_ref(),
+Repo = git:clone(Url, Path, #{progress => {self(), Ref}}).
+%% meanwhile, in the mailbox: {egit_progress, Ref, fetch, #{done := 467, total := 5667, ...}}
+```
+
+Local work around the transfer (checking out after a clone, resolving
+deltas) is not reported.
+
 #### Default Authentication
 
 When no credentials are provided, egit falls back to system-level authentication:
