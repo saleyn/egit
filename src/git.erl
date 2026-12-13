@@ -1171,6 +1171,119 @@ init_test_() ->
     ?_assertEqual(ok, file:del_dir_r("/tmp/egit_repo"))
   ].
 
+%% commit/3 records the given author and committer. A signature without a
+%% time is now; its offset must be a whole number of minutes.
+commit_signatures_test() ->
+  Dir = "/tmp/egit_sign_repo",
+  R   = local_repo(Dir),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  git:add(R, "b.txt"),
+  ?assertError(function_clause, git:commit(R, "b", [{author, {"x"}}])),
+  [?assertEqual(Bad, badarg(fun() -> git:commit(R, "b", [Bad]) end))
+   || Bad <- [{author, {<<"x">>, <<"y">>, now}},
+              {author, {<<"x">>, <<"y">>, 0, 30}},    % not whole minutes
+              {other,  {<<"x">>, <<"y">>}}]],
+  {ok, Sha} = git:commit(R, "b", [{author,    {"A", "a@example.com", 1700000000, 3600}},
+                                  {committer, {<<"C">>, <<"c@example.com">>}}]),
+  ?assertMatch(#{author := {<<"A">>, <<"a@example.com">>},
+                 committer := {<<"C">>, <<"c@example.com">>}},
+               git:commit_lookup(R, Sha, [author, committer])),
+  ?assertEqual("1700000000 +0100", log(Dir, "%at %ad", "--date=format:%z")),
+  %% time is the committer's: now.
+  #{time := Time} = git:commit_lookup(R, Sha, [time]),
+  ?assert(Time > 1700000000),
+  ok = file:write_file(Dir ++ "/c.txt", "c\n"),
+  git:add(R, "c.txt"),
+  {ok, _} = git:commit(R, "c", [{author, {"A", "a@example.com"}}]),
+  ?assertEqual("A a@example.com egit egit@example.com", log(Dir, "%an %ae %cn %ce", "")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% allow_empty commits HEAD's tree with only a message.
+commit_allow_empty_test() ->
+  Dir       = "/tmp/egit_empty_repo",
+  R         = local_repo(Dir),
+  {ok, Old} = git:rev_parse(R, "HEAD"),
+  ?assertEqual({ok, nil}, git:commit(R, "nothing", [])),
+  ?assertEqual({ok, nil}, git:commit(R, "nothing", [{allow_empty, false}])),
+  ?assertEqual({allow_empty, yes},
+               badarg(fun() -> git:commit(R, "bad", [{allow_empty, yes}]) end)),
+  {ok, Sha} = git:commit(R, "only a message\n\nTrailer: 1\n", [{allow_empty, true}]),
+  ?assertEqual({ok, Sha}, git:rev_parse(R, "HEAD")),
+  ?assertEqual({ok, Old}, git:rev_parse(R, "HEAD~1")),
+  ?assertEqual(git:rev_parse(R, "HEAD~1^{tree}"), git:rev_parse(R, "HEAD^{tree}")),
+  ?assertMatch(#{message := <<"only a message\n\nTrailer: 1\n">>},
+               git:commit_lookup(R, Sha, [message])),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+config_delete_test() ->
+  Dir = "/tmp/egit_config_repo",
+  R   = local_repo(Dir),
+  Key = "egit.test.key",
+  ?assertEqual({error, not_found}, git:config_delete(R, Key)),
+  ?assertEqual(ok, git:config_set(R, Key, "value")),
+  ?assertEqual({ok, <<"value">>}, git:config_get(R, Key)),
+  ?assertEqual(ok, git:config_delete(R, Key)),
+  ?assertEqual({error, not_found}, git:config_get(R, Key)),
+  ?assertEqual({error, not_found}, git:config_delete(R, Key)),
+  ?assertEqual(nomatch, string:find(sh(Dir, "cat .git/config"), "value")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A submodule recorded without being checked out: the commit is another
+%% repository's, and the path an empty directory.
+index_add_gitlink_test() ->
+  Dir    = "/tmp/egit_gitlink_repo",
+  R      = local_repo(Dir),
+  Sha    = list_to_binary(lists:duplicate(40, $1)),
+  ok     = file:make_dir(Dir ++ "/sub"),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha)),
+  ?assertMatch([#{mode := 8#160000, oid := Sha}],
+               [E || #{path := <<"sub">>} = E <- git:list_index(R, [{fields, [path, oid, mode]}])]),
+  {ok, _} = git:commit(R, "link sub"),
+  ?assertEqual("160000 commit " ++ binary_to_list(Sha) ++ "\tsub",
+               string:trim(sh(Dir, "git ls-tree HEAD sub"))),
+  ?assertEqual(#{}, git:status(R)),
+  Sha2   = list_to_binary(lists:duplicate(40, $2)),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha2)),
+  {ok, _} = git:commit(R, "move sub"),
+  ?assertEqual("160000 commit " ++ binary_to_list(Sha2) ++ "\tsub",
+               string:trim(sh(Dir, "git ls-tree HEAD sub"))),
+  ?assertEqual(ok, git:remove(R, "sub")),
+  {ok, _} = git:commit(R, "unlink sub"),
+  ?assertEqual("", sh(Dir, "git ls-tree HEAD sub")),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", "abc")),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", lists:duplicate(40, $z))),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", <<Sha/binary, "0">>)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% The term a NIF raised badarg on, with or without HAVE_SRCLOC.
+badarg(Fun) ->
+  try Fun() of
+    Result -> {returned, Result}
+  catch
+    error:{badarg, Term}    -> Term;
+    error:{badarg, Term, _} -> Term
+  end.
+
+log(Dir, Format, Opts) ->
+  string:trim(sh(Dir, "git log -1 --format='" ++ Format ++ "' " ++ Opts)).
+
+%% A repository with a.txt committed, and a committer.
+local_repo(Dir) ->
+  file:del_dir_r(Dir),
+  R  = git:init(Dir),
+  ok = git:config_set(R, "user.name",  "egit"),
+  ok = git:config_set(R, "user.email", "egit@example.com"),
+  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
+  R.
+
+commit_file(R, Dir, File, Data, Message) ->
+  ok = file:write_file(filename:join(Dir, File), Data),
+  git:add(R, File),
+  git:commit(R, Message).
+
+sh(Dir, Cmd) ->
+  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
+
 clone_test_() ->
   %% Network-bound (clones from GitHub over whatever transport local git
   %% config resolves https://github.com/ to - possibly SSH via an
