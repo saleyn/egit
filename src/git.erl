@@ -52,7 +52,7 @@ git:reflog(Repo, "main")
          remote_delete/2, remote_set_url/3, remote_set_url/4]).
 -export([tag_create/2, tag_create/3, tag_create/4, tag_delete/2]).
 -export([list_tags/1, list_tags/2]).
--export([status/1, status/2, reset/2]).
+-export([status/1, status/2, reset/2, reset/3]).
 -export([blame/2, blame/3, describe/2, describe/3]).
 -export([cherry_pick/2, reflog/2, remove/2, move/3]).
 -export([diff/3, diff/4, merge/2, revert/2]).
