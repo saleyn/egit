@@ -1,12 +1,15 @@
 #pragma once
 //------------------------------------------------------------------------------
 // What clone, fetch and push share beyond credentials (git_credentials.hpp):
-// extra HTTP headers, and transfer progress sent to a process.
+// extra HTTP headers, transfer progress sent to a process, and what a push
+// reports per ref.
 //------------------------------------------------------------------------------
 
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // The `headers` option, `[<<"Name: value">>, ...]`, as libgit2's
@@ -143,21 +146,6 @@ public:
     return 0;
   }
 
-  // Push: `push_transfer_progress`, with this as the payload.
-  void install_push(git_remote_callbacks& callbacks)
-  {
-    if (!active())
-      return;
-    callbacks.push_transfer_progress = push_progress;
-    callbacks.payload                = this;
-  }
-
-  static int push_progress(unsigned int current, unsigned int total, size_t bytes, void* payload)
-  {
-    static_cast<TransferProgress*>(payload)->update(current, total, bytes);
-    return 0;
-  }
-
   void update(uint64_t done, uint64_t total, uint64_t bytes)
   {
     m_latest = {done, total, bytes};
@@ -217,4 +205,97 @@ private:
   Counts            m_latest, m_last;
   clock::time_point m_last_time;
   bool              m_sent       = false;
+};
+
+// What a push reports, through its callbacks' payload: the refs the server
+// refused, with its reason (`ng <ref> <reason>` in its report-status), and
+// the text it sent on the side band, its `remote:` lines (a pre-receive
+// hook's message, for instance).
+//
+// libgit2's git_remote_push succeeds when the server refuses refs: only the
+// push_update_reference callback tells.
+struct PushReport {
+  std::vector<std::pair<std::string, std::string>> rejected;
+  std::string                                      progress;
+  // The `progress` option, if given: the payload is this report, so the
+  // push's transfer progress goes through it.
+  TransferProgress*                                transfer = nullptr;
+
+  static int update_reference(const char* refname, const char* status, void* payload)
+  {
+    if (status)
+      static_cast<PushReport*>(payload)->rejected.emplace_back(refname, status);
+    return 0;
+  }
+
+  static int sideband_progress(const char* str, int len, void* payload)
+  {
+    static_cast<PushReport*>(payload)->progress.append(str, len);
+    return 0;
+  }
+
+  static int push_transfer_progress(unsigned int current, unsigned int total, size_t bytes,
+                                    void* payload)
+  {
+    static_cast<PushReport*>(payload)->transfer->update(current, total, bytes);
+    return 0;
+  }
+
+  void install(git_remote_callbacks& callbacks, TransferProgress& progress)
+  {
+    callbacks.push_update_reference = update_reference;
+    callbacks.sideband_progress     = sideband_progress;
+    callbacks.payload               = this;
+
+    if (progress.active()) {
+      transfer                         = &progress;
+      callbacks.push_transfer_progress = push_transfer_progress;
+    }
+  }
+
+  // The side band's lines, as a terminal would show them: a `\r` (progress
+  // redrawn in place) keeps only what follows it; trailing blanks (git pads
+  // its lines) and empty lines are dropped.
+  std::vector<std::string> lines() const
+  {
+    std::vector<std::string> out;
+    std::string_view text(progress);
+
+    while (!text.empty()) {
+      auto end  = text.find('\n');
+      auto line = text.substr(0, end);
+      text      = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+
+      if (auto cr = line.find_last_of('\r'); cr != std::string_view::npos) {
+        // "...\r" ending a line: what was drawn before it.
+        if (cr + 1 == line.size()) {
+          line = line.substr(0, cr);
+          cr   = line.find_last_of('\r');
+        }
+        if (cr != std::string_view::npos)
+          line = line.substr(cr + 1);
+      }
+
+      auto last = line.find_last_not_of(" \t");
+      if (last != std::string_view::npos)
+        out.emplace_back(line.substr(0, last + 1));
+    }
+
+    return out;
+  }
+
+  // `{error, {rejected, [{Ref, Reason}], [Line]}}`
+  ERL_NIF_TERM rejection(ErlNifEnv* env) const
+  {
+    std::vector<ERL_NIF_TERM> refs, messages;
+
+    for (auto& [ref, reason] : rejected)
+      refs.push_back(enif_make_tuple2(env, make_binary(env, ref), make_binary(env, reason)));
+
+    for (auto& line : lines())
+      messages.push_back(make_binary(env, line));
+
+    return make_error(env, enif_make_tuple3(env, ATOM_REJECTED,
+                                            make_list(env, refs), make_list(env, messages)));
+  }
 };

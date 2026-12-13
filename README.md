@@ -438,6 +438,20 @@ Creds = [
 Repo = git:clone(Url, Path, #{credentials => Creds}).
 ```
 
+#### Refused Pushes
+
+A push the server refuses, wholly or in part, is not `ok`, even though
+libgit2 completed it: each refused ref comes back with the server's reason,
+with the lines the server sent the client (what `git push` shows as
+`remote:`, a hook's explanation for instance). The refs the server accepted
+are updated on the server.
+
+```erlang
+{error, {rejected, [{<<"refs/heads/main">>, <<"pre-receive hook declined">>}],
+                   [<<"main is read-only">>]}} =
+  git:push(Repo, <<"origin">>, [<<"refs/heads/main">>], Opts).
+```
+
 #### Transfer Progress
 
 To show how far a transfer is, pass `progress => {Pid, Ref}` on `clone/3`,

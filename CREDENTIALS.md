@@ -340,10 +340,13 @@ Push to a remote with credentials:
 
 ```erlang
 -spec push(repository(), binary()|string(), [binary()|string()], Options :: map()) ->
-  ok | {error, term()}.
+  ok | {error, binary() | {rejected, [{Ref :: binary(), Reason :: binary()}], [binary()]}}.
 
 git:push(Repo, <<"origin">>, [<<"refs/heads/main">>], #{credentials => Creds}).
 ```
+
+A push the server refuses for some refs is
+`{error, {rejected, Refs, Messages}}`: see the README, "Refused Pushes".
 
 ## Best Practices
 
