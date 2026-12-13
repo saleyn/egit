@@ -1168,6 +1168,104 @@ status_loop(R, N) ->
     {error, closed} -> {closed, N}
   end.
 
+%% The index is cached with the repository: a change git itself made to it
+%% on disk is kept by add/2, remove/2 and commit/2.
+index_changed_on_disk_test() ->
+  Dir = "/tmp/egit_index_repo",
+  R   = local_repo(Dir),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  sh(Dir, "git add b.txt"),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "b, added by git")),
+  ?assertEqual(["a.txt", "b.txt"], head_files(Dir)),
+  ok  = file:write_file(Dir ++ "/c.txt", "c\n"),
+  sh(Dir, "git add c.txt"),
+  ?assertMatch({ok, <<_/binary>>}, commit_file(R, Dir, "d.txt", "d\n", "d")),
+  ?assertEqual(["a.txt", "b.txt", "c.txt", "d.txt"], head_files(Dir)),
+  ok  = file:write_file(Dir ++ "/e.txt", "e\n"),
+  sh(Dir, "git add e.txt"),
+  ?assertEqual(ok, git:remove(R, "a.txt")),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "a removed")),
+  ?assertEqual(["b.txt", "c.txt", "d.txt", "e.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A conflicting cherry-pick returns its conflicts, one path per file, and
+%% the commit that resolves it ends the cherry-pick, so that another one can
+%% follow.
+cherry_pick_conflict_test() ->
+  Dir    = "/tmp/egit_pick_repo",
+  R      = local_repo(Dir),
+  Branch = string:trim(sh(Dir, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:branch_create(R, "other", [])),
+  ?assertEqual(ok, git:checkout(R, "other")),
+  {ok, Pick1} = commit_file(R, Dir, "a.txt", "other\n", "a on other"),
+  {ok, Pick2} = commit_file(R, Dir, "b.txt", "b\n", "b on other"),
+  ?assertEqual(ok, git:checkout(R, Branch)),
+  {ok, _} = commit_file(R, Dir, "a.txt", "main\n", "a on main"),
+  ?assertEqual({conflict, [<<"a.txt">>]}, git:cherry_pick(R, Pick1)),
+  %% add/2 skips a conflicted file: resolved with git itself.
+  ok = file:write_file(Dir ++ "/a.txt", "both\n"),
+  sh(Dir, "git add a.txt"),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "a picked")),
+  ?assertEqual("", sh(Dir, "git status --porcelain")),
+  ?assertEqual(ok, git:cherry_pick(R, Pick2)),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "b picked")),
+  ?assertEqual(["a.txt", "b.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+reset_to_ref_test() ->
+  Dir       = "/tmp/egit_reset_repo",
+  R         = local_repo(Dir),
+  {ok, Old} = git:rev_parse(R, "HEAD"),
+  {ok, _}   = commit_file(R, Dir, "b.txt", "b\n", "b"),
+  ?assertEqual(ok, git:reset(R, hard, Old)),
+  ?assertEqual({ok, Old}, git:rev_parse(R, "HEAD")),
+  ?assertEqual(["a.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Without its NIF library, the module still loads, and calls raise
+%% not_loaded. Run in another node, with only git.beam on its path.
+load_without_library_test() ->
+  Dir = "/tmp/egit_no_nif",
+  file:del_dir_r(Dir),
+  ok  = filelib:ensure_dir(Dir ++ "/ebin/"),
+  {ok, _} = file:copy(code:which(?MODULE), Dir ++ "/ebin/git.beam"),
+  Erl = filename:join([code:root_dir(), "bin", "erl"]),
+  Out = os:cmd(Erl ++ " -noshell -pa " ++ Dir ++ "/ebin -eval '"
+               "R = try git:open(\"/tmp\") catch C:E -> {C, E} end, "
+               "io:format(\"~0p.\", [R]), halt().'"),
+  ?assertMatch({error, {not_loaded, _}}, parse_term(Out)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+parse_term(String) ->
+  case erl_scan:string(String) of
+    {ok, Tokens, _} ->
+      case erl_parse:parse_term(Tokens) of
+        {ok, Term} -> Term;
+        _          -> String
+      end;
+    _ -> String
+  end.
+
+%% A repository with a.txt committed, and a committer.
+local_repo(Dir) ->
+  file:del_dir_r(Dir),
+  R  = git:init(Dir),
+  ok = git:config_set(R, "user.name",  "egit"),
+  ok = git:config_set(R, "user.email", "egit@example.com"),
+  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
+  R.
+
+commit_file(R, Dir, File, Data, Message) ->
+  ok = file:write_file(filename:join(Dir, File), Data),
+  git:add(R, File),
+  git:commit(R, Message).
+
+sh(Dir, Cmd) ->
+  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
+
+head_files(Dir) ->
+  string:tokens(sh(Dir, "git ls-tree --name-only HEAD"), "\n").
+
 clone_test_() ->
   %% Network-bound (clones from GitHub over whatever transport local git
   %% config resolves https://github.com/ to - possibly SSH via an
