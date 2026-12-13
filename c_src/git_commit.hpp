@@ -49,6 +49,15 @@ static bool has_changes(git_repository* repo, git_index* index)
   return diff_count;
 }
 
+// Done with a cherry-pick: drop CHERRY_PICK_HEAD and its message, or libgit2
+// refuses the next one.
+static void cleanup_cherry_pick(git_repository* repo)
+{
+  if (git_repository_state(repo) == GIT_REPOSITORY_STATE_CHERRYPICK)
+    git_repository_state_cleanup(repo);
+}
+
+// Nothing staged is {ok, nil}.
 ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const& comment)
 {
   SmartPtr<git_object> parent(git_object_free);
@@ -82,8 +91,10 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
   if (git_tree_lookup(&tree, repo, &tree_oid) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Error looking up tree");
 
-  if (!has_changes(repo, index))
+  if (!has_changes(repo, index)) {
+    cleanup_cherry_pick(repo);
     return enif_make_tuple2(env, ATOM_OK, ATOM_NIL);
+  }
 
   SmartPtr<git_signature> signature(git_signature_free);
   if (git_signature_default(&signature, repo) != GIT_OK) [[unlikely]]
@@ -97,6 +108,8 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
         &commit_oid, repo, "HEAD", signature, signature, nullptr,
         comment.c_str(), tree, parent ? 1 : 0, parents) != GIT_OK) [[unlikely]]
     return make_git_error(env, git_error_last() ? "" : "Error creating commit");
+
+  cleanup_cherry_pick(repo);
 
   return enif_make_tuple2(env, ATOM_OK, make_binary(env, oid_to_str(commit_oid)));
 }

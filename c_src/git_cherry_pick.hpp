@@ -17,32 +17,28 @@ ERL_NIF_TERM lg2_cherry_pick(ErlNifEnv* env, git_repository* repo, std::string c
 
   git_cherrypick_options options = GIT_CHERRYPICK_OPTIONS_INIT;
 
-  int result = git_cherrypick(repo, commit, &options);
-
-  if (result == GIT_OK) {
-    return ATOM_OK;
-  } else if (result == GIT_EMERGECONFLICT) {
-    SmartPtr<git_index> index(git_index_free);
-    if (git_repository_index(&index, repo) == GIT_OK) {
-      std::vector<ERL_NIF_TERM> conflicts;
-
-      for (size_t i = 0; i < git_index_entrycount(index); ++i) {
-        auto entry = git_index_get_byindex(index, i);
-        if (entry) {
-          unsigned int stage = GIT_INDEX_ENTRY_STAGE(entry);
-          if (stage != 0) {
-            conflicts.push_back(make_binary(env, std::string_view(entry->path)));
-          }
-        }
-      }
-
-      if (!conflicts.empty()) {
-        auto conflict_list = make_list(env, conflicts);
-        return enif_make_tuple2(env, ATOM_CONFLICT, conflict_list);
-      }
-    }
-    return make_git_error(env, "Cherry-pick conflict occurred");
-  } else {
+  if (git_cherrypick(repo, commit, &options) != GIT_OK)
     return make_git_error(env, "Failed to cherry-pick commit");
+
+  // A conflict is not an error of git_cherrypick: it is left in the index.
+  SmartPtr<git_index> index(git_index_free);
+  if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Could not open repository index");
+
+  if (!git_index_has_conflicts(index))
+    return ATOM_OK;
+
+  // One path per conflict, not one per stage.
+  std::vector<ERL_NIF_TERM> conflicts;
+  SmartPtr<git_index_conflict_iterator> it(git_index_conflict_iterator_free);
+  if (git_index_conflict_iterator_new(&it, index) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Could not list the conflicts");
+
+  const git_index_entry *ancestor, *ours, *theirs;
+  while (git_index_conflict_next(&ancestor, &ours, &theirs, it) == GIT_OK) {
+    auto entry = ours ? ours : theirs ? theirs : ancestor;
+    conflicts.push_back(make_binary(env, std::string_view(entry->path)));
   }
+
+  return enif_make_tuple2(env, ATOM_CONFLICT, make_list(env, conflicts));
 }
