@@ -1323,6 +1323,142 @@ status_loop(R, N) ->
     {error, closed} -> {closed, N}
   end.
 
+%% Commits moved between two clones as a pack file, with no git server: the
+%% pack holds the objects reachable from the wants and not from the haves.
+pack_transfer_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack"),
+  {ok, Sha1} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, Sha2} = commit_file(W, Dir ++ "/writer", "c.txt", "c\n", "c"),
+  ?assertMatch({error, _}, git:rev_parse(H, <<Sha2/binary, "^{commit}">>)),
+  Pack   = Dir ++ "/sent.pack",
+  Before = pack_files(Dir ++ "/holder"),
+  %% Two commits, their two trees and the two new blobs.
+  ?assertEqual({ok, #{objects => 6}}, git:pack_build(W, [Sha2], [Base], Pack)),
+  ?assertEqual({ok, #{objects => 6, received => 6}}, git:pack_index(H, Pack)),
+  ?assertMatch([_, _], pack_files(Dir ++ "/holder") -- Before),
+  ?assertEqual({ok, Sha2}, git:rev_parse(H, <<Sha2/binary, "^{commit}">>)),
+  ?assertMatch(#{data := <<"c\n">>}, git:cat_file(H, <<Sha2/binary, ":c.txt">>, [])),
+  Ref = "refs/remotes/peer/main",
+  ?assertEqual(ok, git:ref_set(H, Ref, Sha2, false)),
+  ?assertEqual([Sha2, Sha1], git:rev_list(H, [binary_to_list(Base) ++ ".." ++ Ref], [])),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A have the builder never saw (the receiver's own commit) is skipped.
+pack_build_unknown_have_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack_have"),
+  {ok, Sha}     = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, Unknown} = commit_file(H, Dir ++ "/holder", "h.txt", "h\n", "h"),
+  ?assertEqual({ok, #{objects => 3}},
+               git:pack_build(W, [Sha], [Base, Unknown], Dir ++ "/sent.pack")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A truncated, corrupt or missing pack is an error, and leaves nothing in
+%% objects/pack.
+pack_index_broken_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack_broken"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  Pack      = Dir ++ "/sent.pack",
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Pack),
+  {ok, Bin} = file:read_file(Pack),
+  Before    = pack_files(Dir ++ "/holder"),
+  Size      = byte_size(Bin),
+  [begin
+     ok = file:write_file(Pack, Broken),
+     ?assertMatch({error, _}, git:pack_index(H, Pack)),
+     ?assertEqual(Before, pack_files(Dir ++ "/holder"))
+   end || Broken <- [binary:part(Bin, 0, Size div 2),
+                     <<(binary:part(Bin, 0, 12))/binary,
+                       (binary:copy(<<16#FF>>, Size - 12))/binary>>,
+                     <<"not a pack">>]],
+  ?assertMatch({error, _}, git:pack_index(H, Pack ++ ".missing")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% ref_set/4 and ref_delete/2 move refs as git update-ref does: HEAD, the
+%% index and the working tree are left alone, even for the current branch.
+ref_set_delete_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref"),
+  Holder    = Dir ++ "/holder",
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Dir ++ "/sent.pack"),
+  {ok, _}   = git:pack_index(H, Dir ++ "/sent.pack"),
+  Ref       = "refs/remotes/peer/main",
+  ?assertEqual(ok, git:ref_set(H, Ref, Sha, false)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, Ref)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(#{}, git:status(H)),
+  %% An existing ref moves only when forced.
+  ?assertMatch({error, _}, git:ref_set(H, Ref, Base, false)),
+  ?assertEqual(ok, git:ref_set(H, Ref, Base, true)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, Ref)),
+  ?assertEqual(ok, git:ref_delete(H, Ref)),
+  ?assertMatch({error, _}, git:rev_parse(H, Ref)),
+  ?assertMatch({error, _}, git:ref_delete(H, Ref)),
+  %% The current branch, forced: HEAD follows, the working tree does not.
+  Branch    = "refs/heads/" ++ string:trim(sh(Holder, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:ref_set(H, Branch, Sha, true)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, "HEAD")),
+  ?assertNot(filelib:is_file(Holder ++ "/b.txt")),
+  %% An object the repository does not hold, or a malformed id.
+  ?assertMatch({error, _}, git:ref_set(H, Ref, lists:duplicate(40, $1), false)),
+  ?assertMatch({error, _}, git:ref_set(H, Ref, "abc", false)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A linked worktree checks out another branch, and its commits go to it.
+worktree_add_test() ->
+  Dir      = "/tmp/egit_worktree",
+  file:del_dir_r(Dir),
+  R        = local_repo(Dir ++ "/main"),
+  {ok, Base} = git:rev_parse(R, "HEAD"),
+  ok       = git:branch_create(R, "topic", []),
+  Path     = Dir ++ "/topic",
+  ?assertEqual(ok, git:worktree_add(R, "topic", Path, "topic")),
+  {ok, Gitdir} = file:read_file(Path ++ "/.git"),
+  ?assertMatch(<<"gitdir: ", _/binary>>, Gitdir),
+  ?assertEqual({ok, <<"a\n">>}, file:read_file(Path ++ "/a.txt")),
+  WT       = git:open(Path),
+  {ok, Sha} = commit_file(WT, Path, "t.txt", "t\n", "on topic"),
+  ?assertEqual({ok, Sha}, git:rev_parse(R, "refs/heads/topic")),
+  ?assertEqual({ok, Base}, git:rev_parse(R, "HEAD")),
+  ?assertNot(filelib:is_file(Dir ++ "/main/t.txt")),
+  %% A branch checked out elsewhere, or a missing one, cannot be added.
+  ?assertMatch({error, _}, git:worktree_add(R, "again", Path ++ "2", "topic")),
+  ?assertMatch({error, _}, git:worktree_add(R, "none", Path ++ "3", "nope")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Once the repository is closed by its owner's exit, the pack, ref and
+%% worktree calls return {error, closed}, as the others do.
+packs_refs_closed_test() ->
+  Dir = "/tmp/egit_packs_refs_closed",
+  {Owner, R} = open_in_owner(Dir),
+  stop_owner(Owner),
+  ?assertEqual({error, closed}, wait_closed(R, 100)),
+  Id  = binary:copy(<<"1">>, 40),
+  [?assertEqual({error, closed}, Call()) || Call <- [
+     fun() -> git:pack_build(R, [Id], [], Dir ++ "/sent.pack") end,
+     fun() -> git:pack_index(R, Dir ++ "/sent.pack") end,
+     fun() -> git:ref_set(R, "refs/heads/x", Id, true) end,
+     fun() -> git:ref_delete(R, "refs/heads/x") end,
+     fun() -> git:worktree_add(R, "wt", Dir ++ "/wt", "main") end]],
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% An origin, and two clones of it with their own committers: the writer's
+%% commits reach the holder only as packs.
+writer_and_holder(Dir) ->
+  file:del_dir_r(Dir),
+  Origin = local_repo(Dir ++ "/origin"),
+  {ok, Base} = git:rev_parse(Origin, "HEAD"),
+  [W, H] = [begin
+              R = git:clone("file://" ++ Dir ++ "/origin", Dir ++ "/" ++ Name),
+              ok = git:config_set(R, "user.name",  Name),
+              ok = git:config_set(R, "user.email", Name ++ "@example.com"),
+              R
+            end || Name <- ["writer", "holder"]],
+  {Dir, W, H, Base}.
+
+pack_files(Dir) ->
+  {ok, Files} = file:list_dir(Dir ++ "/.git/objects/pack"),
+  lists:sort(Files).
+
 %% The index is cached with the repository: a change git itself made to it
 %% on disk is kept by add/2, remove/2 and commit/2.
 index_changed_on_disk_test() ->
