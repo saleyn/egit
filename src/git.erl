@@ -615,6 +615,11 @@ certificate per file; pass `nil` for the one not used. With libgit2 built on
 OpenSSL they are added to the default store; on mbedTLS they replace it, and
 a failed call leaves no CA certificates at all.
 
+Call it once, at startup, before any clone, fetch, pull or push. The setting
+is libgit2's global state, shared by every process, and nothing orders it
+against transfers running at the same time in other processes: one running
+while it changes may use the old store, the new one, or (on mbedTLS) none.
+
 On Android 14+ the up-to-date system store is the APEX one:
 ```
 1> git:set_ssl_cert_locations(nil, "/apex/com.android.conscrypt/cacerts").

@@ -461,6 +461,9 @@ given). The setting is process-wide, for every repository. With libgit2
 built on OpenSSL the certificates are added to its default store; on mbedTLS
 they replace it.
 
+Call it once at startup, before any transfer: it is not synchronised with
+clones, fetches or pushes already running in other processes.
+
 ```erlang
 ok = git:set_ssl_cert_locations("/etc/ssl/certs/ca-certificates.crt", nil).
 ```

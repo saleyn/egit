@@ -281,7 +281,10 @@ static ERL_NIF_TERM open_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
 
 // Set the CA certificates used to verify HTTPS remotes: a bundle file, a
 // directory of certificates, or both; `nil` for the one not given. Process-wide
-// (git_libgit2_opts), replacing the compiled-in default.
+// (git_libgit2_opts): added to the default store on OpenSSL, replacing it on
+// mbedTLS. Meant to be called once at startup: nothing orders it against
+// transfers running on other (dirty) schedulers, which read the same global
+// state.
 static ERL_NIF_TERM set_ssl_cert_locations_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
   assert(argc == 2);
