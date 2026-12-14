@@ -249,7 +249,9 @@ Options map can include:
   e.g. `[<<"Authorization: Bearer ", Token/binary>>]`. libgit2 refuses a
   malformed header, and one it sets itself (`Host`, `User-Agent`,
   `Content-Type`...). Badarg if not a list of non-empty binaries, or if a
-  header holds a CR, LF or NUL byte.
+  header holds a CR, LF or NUL byte. With headers, a redirect to another host
+  name fails the operation instead of being followed, so they never reach
+  it; a redirect on the same host (another port included) is followed.
 - `progress` - `{Pid, Ref}`: while the transfer runs, `Pid` (a local
   process) receives `{egit_progress, Ref, fetch | push, #{done => N,
   total => N, bytes => N}}`, at most about every 100 ms and always the last
@@ -2051,6 +2053,52 @@ http_header_refused_test_() ->
     end
   end}.
 
+%% A redirect to another host name: libgit2 sends the custom headers on
+%% every request, so with `headers' egit follows no redirect off the host.
+%% `localhost' and `127.0.0.1' are different hosts to libgit2; the port does
+%% not count.
+http_headers_redirect_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("headers_redirect"),
+    Target = integer_to_list(maps:get(port, uri_string:parse(Url))),
+    {Off,  OffServer}  = git_http_server:start(Dir, #{redirect => "http://localhost:" ++ Target}),
+    {Same, SameServer} = git_http_server:start(Dir, #{redirect => "http://127.0.0.1:" ++ Target}),
+    OffUrl  = "http://127.0.0.1:" ++ integer_to_list(Off)  ++ "/origin.git",
+    SameUrl = "http://127.0.0.1:" ++ integer_to_list(Same) ++ "/origin.git",
+    Opts = #{headers => ?HEADERS},
+    try
+      %% Without headers, the redirect to the other host is followed.
+      R = git:clone(OffUrl, filename:join(Dir, "plain")),
+      ?assertNotEqual([], redirects()),
+      ?assertNotEqual([], http_requests()),
+
+      %% With headers, it is refused before the other host is reached:
+      %% clone, fetch and push alike.
+      try git:clone(OffUrl, filename:join(Dir, "headers"), Opts) of
+        _ -> ?assert(false)
+      catch error:Msg ->
+        ?assertNotEqual(nomatch, binary:match(Msg, <<"cannot redirect">>))
+      end,
+      {error, FetchMsg} = git:fetch(R, <<"origin">>, Opts),
+      ?assertNotEqual(nomatch, binary:match(FetchMsg, <<"cannot redirect">>)),
+      {ok, _} = commit_file(R, filename:join(Dir, "plain"), "b.txt", "b\n", "b"),
+      {error, PushMsg} =
+        git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      ?assertNotEqual(nomatch, binary:match(PushMsg, <<"cannot redirect">>)),
+      ?assertNotEqual([], redirects()),
+      ?assertEqual([], http_requests()),
+
+      %% A redirect on the same host is still followed, headers and all.
+      git:clone(SameUrl, filename:join(Dir, "same"), Opts),
+      ?assertNotEqual([], redirects()),
+      Reqs = http_requests(),
+      ?assertNotEqual([], Reqs),
+      [?assertMatch(#{<<"authorization">> := <<"Bearer t0ken">>}, H) || H <- Reqs]
+    after
+      [git_http_server:stop(S) || S <- [Server, OffServer, SameServer]]
+    end
+  end}.
+
 http_progress_test_() ->
   {timeout, 60, fun() ->
     {Dir, Url, Server} = http_repo("progress"),
@@ -2116,6 +2164,12 @@ http_repo(Name) ->
 %% The headers of every request received so far.
 http_requests() ->
   receive {git_http, _Method, _Path, Headers} -> [Headers | http_requests()]
+  after 0 -> []
+  end.
+
+%% The headers of every request a redirecting server received so far.
+redirects() ->
+  receive {git_http_redirect, _Method, _Path, Headers} -> [Headers | redirects()]
   after 0 -> []
   end.
 

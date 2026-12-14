@@ -7,23 +7,31 @@
 %%% before the request is served. One request per connection
 %%% (`Connection: close').
 %%%
+%%% Started with `#{redirect => BaseUrl}', it serves nothing and answers each
+%%% request with a 302 to `BaseUrl' followed by the request's path, reporting
+%%% the request as `{git_http_redirect, Method, Path, Headers}'.
+%%%
 %%% The request body, read whole (by `Content-Length' or chunked), is written
 %%% to a file that is the CGI's stdin: a port cannot close its stdin while
 %%% reading its stdout.
 -module(git_http_server).
 
--export([start/1, stop/1]).
+-export([start/1, start/2, stop/1]).
 
 %% Starts serving `Root'; returns `{Port, Server}'.
 -spec start(file:filename()) -> {inet:port_number(), pid()}.
 start(Root) ->
+  start(Root, #{}).
+
+-spec start(file:filename(), #{redirect => string()}) -> {inet:port_number(), pid()}.
+start(Root, Opts) ->
   Owner = self(),
   Server = spawn(fun() ->
     {ok, L} = gen_tcp:listen(0, [binary, {active, false}, {reuseaddr, true},
                                  {ip, {127,0,0,1}}]),
     {ok, Port} = inet:port(L),
     Owner ! {self(), Port},
-    accept(L, Root, Owner)
+    accept(L, {Root, Opts}, Owner)
   end),
   receive {Server, Port} -> {Port, Server} end.
 
@@ -39,14 +47,21 @@ accept(L, Root, Owner) ->
   Pid ! go,
   accept(L, Root, Owner).
 
-serve(S, Root, Owner) ->
+serve(S, {Root, Opts}, Owner) ->
   ok = inet:setopts(S, [{packet, http_bin}]),
   {ok, {http_request, Method, {abs_path, Target}, _}} = gen_tcp:recv(S, 0),
   Headers = read_headers(S, #{}),
-  Owner ! {git_http, Method, Target, Headers},
   ok = inet:setopts(S, [{packet, raw}]),
   Body = read_body(S, Headers),
-  {Status, RespHeaders, Resp} = cgi(Root, Method, Target, Headers, Body),
+  {Status, RespHeaders, Resp} =
+    case Opts of
+      #{redirect := Base} ->
+        Owner ! {git_http_redirect, Method, Target, Headers},
+        {<<"302 Found">>, [{<<"Location">>, [Base, Target]}], <<>>};
+      #{} ->
+        Owner ! {git_http, Method, Target, Headers},
+        cgi(Root, Method, Target, Headers, Body)
+    end,
   gen_tcp:send(S, [<<"HTTP/1.1 ">>, Status, <<"\r\n">>,
                    [[K, <<": ">>, V, <<"\r\n">>] || {K, V} <- RespHeaders],
                    <<"Content-Length: ">>, integer_to_binary(byte_size(Resp)),

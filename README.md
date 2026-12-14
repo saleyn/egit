@@ -391,6 +391,14 @@ a badarg, so a value taken from elsewhere cannot add headers of its own.
 libgit2 refuses a malformed header, and one it sets itself (`Host`,
 `User-Agent`, `Content-Type`...).
 
+libgit2 sends the headers on every request, whichever host a redirect leads
+to, and by default follows a redirect to another host on the first request.
+So that a token in a header never reaches another host, a clone, fetch, pull
+or push given `headers` fails on a redirect to another host name ("cannot
+redirect from ...") instead of following it. A redirect on the same host is
+followed; libgit2 compares host names only, so another port counts as the
+same host.
+
 ```erlang
 Opts = #{headers => [<<"Authorization: Bearer ", Token/binary>>]},
 

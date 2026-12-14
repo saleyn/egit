@@ -204,7 +204,7 @@ static ERL_NIF_TERM clone_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   // for public https:// URLs too: local git config can rewrite them to an
   // SSH URL via `url.insteadOf`, which then requires *some* callback.
   set_clone_credentials_callback(env, &clone_opts, credentials);
-  clone_opts.fetch_opts.custom_headers = headers.array();
+  headers.apply(clone_opts.fetch_opts);
   progress.install_fetch(clone_opts.fetch_opts.callbacks);
 
   int rc = git_clone(&p, surl.c_str(), spath.c_str(), &clone_opts);
@@ -374,7 +374,7 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   // refusing outright when no explicit credentials are supplied.
   git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
   set_fetch_credentials_callback(env, &fetch_opts, credentials);
-  fetch_opts.custom_headers = headers.array();
+  headers.apply(fetch_opts);
   progress.install_fetch(fetch_opts.callbacks);
 
   int rc = git_remote_fetch(remote,
@@ -520,7 +520,7 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   // push falls back to ssh-agent/default credentials instead of refusing
   // outright when no explicit credentials are supplied.
   set_push_credentials_callback(env, &push_opts, credentials);
-  push_opts.custom_headers = headers.array();
+  headers.apply(push_opts);
   progress.install_push(push_opts.callbacks);
 
   int rc = git_remote_push(remote, &refspecs, &push_opts);

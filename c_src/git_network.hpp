@@ -16,6 +16,13 @@
 // libgit2 checks the headers themselves when it uses them: a malformed one,
 // or one it sets itself (Host, User-Agent, Content-Type...), fails the
 // operation with its message.
+//
+// libgit2 sends the custom headers on every request, to whichever host a
+// redirect leads, and by default follows a redirect to another host on the
+// initial request (GIT_REMOTE_REDIRECT_INITIAL). A header such as a bearer
+// token would then reach that host: with headers, `apply` follows no redirect
+// off the host (GIT_REMOTE_REDIRECT_NONE). libgit2 compares host names only,
+// so a redirect to another port of the same host is still followed.
 struct CustomHeaders {
   std::vector<std::string> values;
   std::vector<char*>       ptrs;
@@ -29,6 +36,16 @@ struct CustomHeaders {
       .strings = ptrs.empty() ? nullptr : ptrs.data(),
       .count   = ptrs.size()
     };
+  }
+
+  // Sets the headers on fetch or push options, and with any, no off-site
+  // redirect.
+  template <typename Options>
+  void apply(Options& opts)
+  {
+    opts.custom_headers = array();
+    if (!values.empty())
+      opts.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
   }
 };
 
