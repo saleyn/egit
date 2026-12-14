@@ -475,6 +475,11 @@ add(Repo, PathSpecs, Opts) when is_list(PathSpecs)->
 Commit staged changes to the repository.
 Returns {ok, OID} where OID is the new commit hash, or
 {ok, nil} if there are no staged changes.
+
+During a cherry-pick (`cherry_pick/2`), the commit ends it, as `git commit`
+does. With nothing staged, for example when the picked changes are already
+there, it still ends the cherry-pick, and returns {ok, nil}: the
+cherry-pick's message is dropped, and no commit is made.
 """.
 -spec commit(repository(), binary()|string()) ->
         {ok, OID::binary()|nil} | {error, binary()|atom()}.
