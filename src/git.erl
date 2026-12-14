@@ -2144,14 +2144,31 @@ network_options_badarg_test_() ->
    || H <- [<<"X-B: b\r\nX-C: c">>, <<"X-B: b\nX-C: c">>, <<"X-B: b\rc">>,
             <<"X-B: b", 0, "c">>, <<"X-B: b\r\n\r\n">>]].
 
-set_ssl_cert_locations_test() ->
-  ?assertError(badarg, git:set_ssl_cert_locations(nil, nil)),
-  ?assertError(_,      git:set_ssl_cert_locations("/nonexistent/ca.pem", nil)),
-  %% The system's own store, so that later HTTPS tests still verify.
-  [?assertEqual(ok, git:set_ssl_cert_locations(nil, "/etc/ssl/certs"))
-   || filelib:is_dir("/etc/ssl/certs")],
-  Bundle = "/etc/ssl/certs/ca-certificates.crt",
-  [?assertEqual(ok, git:set_ssl_cert_locations(Bundle, nil)) || filelib:is_regular(Bundle)].
+%% The CA store is libgit2's global state, and a failed call on mbedTLS
+%% leaves it empty: the calls run in a node of their own, so whatever they
+%% leave behind ends with it and later tests see the store untouched.
+set_ssl_cert_locations_test_() ->
+  {timeout, 60, fun() ->
+    Ebin = filename:dirname(filename:absname(code:which(?MODULE))),
+    Peer = element(2, peer:start_link(#{connection => standard_io, args => ["-pa", Ebin]})),
+    Set  = fun(File, Path) ->
+             peer:call(Peer, erlang, apply,
+                       [fun() ->
+                          try git:set_ssl_cert_locations(File, Path)
+                          catch Class:Reason -> {Class, Reason}
+                          end
+                        end, []])
+           end,
+    try
+      ?assertEqual({error, badarg}, Set(nil, nil)),
+      ?assertMatch({error, _}, Set("/nonexistent/ca.pem", nil)),
+      [?assertEqual(ok, Set(nil, "/etc/ssl/certs")) || filelib:is_dir("/etc/ssl/certs")],
+      Bundle = "/etc/ssl/certs/ca-certificates.crt",
+      [?assertEqual(ok, Set(Bundle, nil)) || filelib:is_regular(Bundle)]
+    after
+      peer:stop(Peer)
+    end
+  end}.
 
 %% Serves a fresh bare repository, `/origin.git', with a commit on main.
 http_repo(Name) ->
