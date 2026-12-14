@@ -941,10 +941,11 @@ pack_index(Repo, Path) when is_reference(Repo) ->
   pack_index_nif(Repo, to_bin(Path)).
 
 -doc """
-Point the reference `Ref`, a full name such as
+Point the reference `Ref`, a full name under `refs/` such as
 `refs/remotes/peer/<writer>/main`, at the object `OID`, a full hex id, as
 `git update-ref` does. Neither HEAD, the index nor the working tree is touched,
-even when `Ref` is the current branch.
+even when `Ref` is the current branch. A name outside `refs/` (`HEAD`,
+`ORIG_HEAD`, `FETCH_HEAD`...) is an error.
 
 Without `Force`, an existing `Ref` is an error. The object must be in the
 repository.
@@ -955,8 +956,9 @@ ref_set(Repo, Ref, OID, Force) when is_reference(Repo), is_boolean(Force) ->
   ref_set_nif(Repo, to_bin(Ref), to_bin(OID), Force).
 
 -doc """
-Delete the reference `Ref`, a full name, as `git update-ref -d` does, without
-touching HEAD, the index or the working tree. A missing `Ref` is an error.
+Delete the reference `Ref`, a full name under `refs/`, as `git update-ref -d`
+does, without touching HEAD, the index or the working tree. A missing `Ref`, or
+a name outside `refs/` (`HEAD`, `ORIG_HEAD`...), is an error.
 """.
 -spec ref_delete(repository(), binary()|string()) -> ok | {error, binary()|atom()}.
 ref_delete(Repo, Ref) when is_reference(Repo) ->
@@ -1401,6 +1403,24 @@ ref_set_delete_test() ->
   %% An object the repository does not hold, or a malformed id.
   ?assertMatch({error, _}, git:ref_set(H, Ref, lists:duplicate(40, $1), false)),
   ?assertMatch({error, _}, git:ref_set(H, Ref, "abc", false)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Only names under refs/ move: HEAD is never detached, and ORIG_HEAD and the
+%% like are refused.
+ref_outside_refs_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref_names"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Dir ++ "/sent.pack"),
+  {ok, _}   = git:pack_index(H, Dir ++ "/sent.pack"),
+  [?assertMatch({error, _}, git:ref_set(H, Name, Sha, true))
+   || Name <- ["HEAD", "ORIG_HEAD", <<"FETCH_HEAD">>, "heads/main"]],
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertMatch({ok, <<"ref: ", _/binary>>}, file:read_file(Dir ++ "/holder/.git/HEAD")),
+  [?assertMatch({error, _}, git:ref_delete(H, Name)) || Name <- ["HEAD", "ORIG_HEAD"]],
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(ok, git:ref_set(H, "refs/heads/x", Sha, false)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, "refs/heads/x")),
+  ?assertEqual(ok, git:ref_delete(H, "refs/heads/x")),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
 %% A linked worktree checks out another branch, and its commits go to it.
