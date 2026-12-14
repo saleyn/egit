@@ -9,15 +9,13 @@
 #include <string>
 #include <vector>
 
-/**
- * The `headers` option, `[<<"Name: value">>, ...]`, as libgit2's
- * `custom_headers`. libgit2 only keeps the pointers for the duration of
- * the call: this owns the strings until then.
- *
- * libgit2 checks the headers themselves when it uses them: a malformed one,
- * or one it sets itself (Host, User-Agent, Content-Type...), fails the
- * operation with its message.
- */
+// The `headers` option, `[<<"Name: value">>, ...]`, as libgit2's
+// `custom_headers`. libgit2 only keeps the pointers for the duration of
+// the call: this owns the strings until then.
+//
+// libgit2 checks the headers themselves when it uses them: a malformed one,
+// or one it sets itself (Host, User-Agent, Content-Type...), fails the
+// operation with its message.
 struct CustomHeaders {
   std::vector<std::string> values;
   std::vector<char*>       ptrs;
@@ -34,11 +32,9 @@ struct CustomHeaders {
   }
 };
 
-/**
- * Reads the `headers` option of `opts` into `out`. Options that are not a
- * map, or have no `headers`, have none. False when `headers` is not a list
- * of non-empty binaries.
- */
+// Reads the `headers` option of `opts` into `out`. Options that are not a
+// map, or have no `headers`, have none. False when `headers` is not a list
+// of non-empty binaries.
 inline bool parse_headers(ErlNifEnv* env, ERL_NIF_TERM opts, CustomHeaders& out)
 {
   ERL_NIF_TERM list;
@@ -58,24 +54,22 @@ inline bool parse_headers(ErlNifEnv* env, ERL_NIF_TERM opts, CustomHeaders& out)
   return enif_is_empty_list(env, list);
 }
 
-/**
- * The `progress` option, `{Pid, Ref}`: how far a transfer is, sent to `Pid`
- * while the operation runs as
- * `{egit_progress, Ref, fetch | push, #{done => N, total => N, bytes => N}}`.
- * Without the option nothing is installed and nothing is sent.
- *
- * libgit2 calls the callbacks on the thread running the NIF, many times a
- * second on a fast transfer: an update is sent at most every `INTERVAL`,
- * except the first and the one completing the transfer (`done == total`),
- * and `flush()` sends the last one if it was held back. An update equal to
- * the last one sent (the indexer resolving deltas after the last object
- * arrived) is not sent again.
- *
- * The message is built in its own environment (`enif_alloc_env`), cleared
- * after each send; `Ref` is copied into it from the NIF's environment, which
- * outlives the operation. The callbacks never block and always return 0: a
- * non-zero return would abort the transfer.
- */
+// The `progress` option, `{Pid, Ref}`: how far a transfer is, sent to `Pid`
+// while the operation runs as
+// `{egit_progress, Ref, fetch | push, #{done => N, total => N, bytes => N}}`.
+// Without the option nothing is installed and nothing is sent.
+//
+// libgit2 calls the callbacks on the thread running the NIF, many times a
+// second on a fast transfer: an update is sent at most every `INTERVAL`,
+// except the first and the one completing the transfer (`done == total`),
+// and `flush()` sends the last one if it was held back. An update equal to
+// the last one sent (the indexer resolving deltas after the last object
+// arrived) is not sent again.
+//
+// The message is built in its own environment (`enif_alloc_env`), cleared
+// after each send; `Ref` is copied into it from the NIF's environment, which
+// outlives the operation. The callbacks never block and always return 0: a
+// non-zero return would abort the transfer.
 class TransferProgress {
 public:
   using clock = std::chrono::steady_clock;
@@ -87,11 +81,9 @@ public:
   TransferProgress(const TransferProgress&)            = delete;
   TransferProgress& operator=(const TransferProgress&) = delete;
 
-  /**
-   * Reads the `progress` option of `opts`. Options that are not a map, or
-   * have no `progress`, leave it inactive. False when `progress` is not a
-   * `{Pid, Ref}` tuple with a local pid.
-   */
+  // Reads the `progress` option of `opts`. Options that are not a map, or
+  // have no `progress`, leave it inactive. False when `progress` is not a
+  // `{Pid, Ref}` tuple with a local pid.
   bool parse(ErlNifEnv* env, ERL_NIF_TERM opts)
   {
     ERL_NIF_TERM        value;
@@ -113,7 +105,7 @@ public:
 
   bool active() const { return m_msg_env != nullptr; }
 
-  /** Clone and fetch: `transfer_progress`, with this as the payload. */
+  // Clone and fetch: `transfer_progress`, with this as the payload.
   void install_fetch(git_remote_callbacks& callbacks)
   {
     if (!active())
@@ -129,7 +121,7 @@ public:
     return 0;
   }
 
-  /** Push: `push_transfer_progress`, with this as the payload. */
+  // Push: `push_transfer_progress`, with this as the payload.
   void install_push(git_remote_callbacks& callbacks)
   {
     if (!active())
@@ -158,7 +150,7 @@ public:
       send(now);
   }
 
-  /** Sends the last update if it was held back. */
+  // Sends the last update if it was held back.
   void flush()
   {
     // The first update is always sent: a difference is one held back.
