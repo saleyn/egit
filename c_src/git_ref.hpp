@@ -20,7 +20,7 @@ ERL_NIF_TERM lg2_ref_set(
     return make_error(env, std::format("Not a reference under refs/: {}", name));
 
   git_oid oid;
-  if (oid_str.size() != GIT_OID_SHA1_HEXSIZE || git_oid_fromstr(&oid, oid_str.c_str()) != GIT_OK)
+  if (!str_to_oid(oid_str, oid))
     return make_error(env, std::format("Invalid object id {}", oid_str));
 
   SmartPtr<git_reference> ref(git_reference_free);

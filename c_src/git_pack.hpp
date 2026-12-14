@@ -10,7 +10,7 @@
 #include <git2/indexer.h>
 #include <git2/odb.h>
 
-// A list of hex oid binaries into oids. False on anything else.
+// A list of full hex oid binaries into oids. False on anything else.
 static bool parse_oid_list(ErlNifEnv* env, ERL_NIF_TERM list, std::vector<git_oid>& out)
 {
   ERL_NIF_TERM head;
@@ -18,7 +18,7 @@ static bool parse_oid_list(ErlNifEnv* env, ERL_NIF_TERM list, std::vector<git_oi
   while (enif_get_list_cell(env, list, &head, &list)) {
     std::string str;
     git_oid     oid;
-    if (!term_to_str(env, head, str) || git_oid_fromstr(&oid, str.c_str()) != GIT_OK)
+    if (!term_to_str(env, head, str) || !str_to_oid(str, oid))
       return false;
     out.push_back(oid);
   }

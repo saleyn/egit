@@ -1409,6 +1409,30 @@ ref_set_delete_test() ->
   ?assertMatch({error, _}, git:ref_set(H, Ref, "abc", false)),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
+%% An object id is exactly 40 hex characters: a short, a long or a non-hex one
+%% is refused, never cut to its first 40 characters.
+malformed_id_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref_ids"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  Pack      = Dir ++ "/sent.pack",
+  Bad       = [binary:part(Sha, 0, 39), <<Sha/binary, "0">>, binary:copy(<<"z">>, 40)],
+  [begin
+     ?assertMatch({error, _}, git:ref_set(H, "refs/heads/x", Id, false)),
+     ?assertEqual(badarg, badarg_of(fun() -> git:pack_build(W, [Id], [Base], Pack) end)),
+     ?assertEqual(badarg, badarg_of(fun() -> git:pack_build(W, [Sha], [Id], Pack) end))
+   end || Id <- Bad],
+  ?assertMatch({error, _}, git:rev_parse(H, "refs/heads/x")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A badarg raised by the NIF, with or without its source location.
+badarg_of(F) ->
+  try F() of
+    Other -> {returned, Other}
+  catch
+    error:{badarg, _}    -> badarg;
+    error:{badarg, _, _} -> badarg
+  end.
+
 %% Only names under refs/ move: HEAD is never detached, and ORIG_HEAD and the
 %% like are refused.
 ref_outside_refs_test() ->
