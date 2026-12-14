@@ -15,15 +15,27 @@ ERL_NIF_TERM lg2_cherry_pick(ErlNifEnv* env, git_repository* repo, std::string c
   if (git_commit_lookup(&commit, repo, &commit_oid) != GIT_OK)
     return make_git_error(env, std::format("Failed to lookup commit {}", commit_oid_str));
 
+  SmartPtr<git_index> index(git_index_free);
+  if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Could not open repository index");
+
+  if (git_index_read(index, 0) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Could not read repository index");
+
+  // As git does, refuse while the index has unmerged entries (an unfinished
+  // merge or cherry-pick). git_cherrypick refuses them only at its checkout,
+  // after writing MERGE_MSG and CHERRY_PICK_HEAD, and its cleanup then
+  // deletes MERGE_MSG: the unfinished merge's message would be lost.
+  if (git_index_has_conflicts(index))
+    return make_error(env, "Cherry-pick not possible: the index has unmerged entries");
+
   git_cherrypick_options options = GIT_CHERRYPICK_OPTIONS_INIT;
 
   if (git_cherrypick(repo, commit, &options) != GIT_OK)
     return make_git_error(env, "Failed to cherry-pick commit");
 
-  // A conflict is not an error of git_cherrypick: it is left in the index.
-  SmartPtr<git_index> index(git_index_free);
-  if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
-    return make_git_error(env, "Could not open repository index");
+  // A conflict is not an error of git_cherrypick: it is left in the index,
+  // the repository's own, which git_cherrypick updated.
 
   if (!git_index_has_conflicts(index))
     return ATOM_OK;

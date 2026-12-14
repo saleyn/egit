@@ -850,6 +850,11 @@ describe(Repo, Rev, Opts) when is_reference(Repo), is_list(Opts) ->
 Apply a single commit to current branch.
 Returns ok on success, {conflict, Conflicts} on merge conflict,
 or {error, Reason} on failure.
+
+Conflicts are the paths left unmerged in the index, one per file. A commit
+(`commit/2`) once they are resolved ends the cherry-pick. As with git, a
+cherry-pick is refused with `{error, Reason}` while the index already has
+unmerged entries, from an unfinished merge or cherry-pick.
 """.
 -spec cherry_pick(repository(), string()|binary()) -> ok | {conflict, [binary()]} | {error, term()}.
 cherry_pick(Repo, CommitOID) when is_reference(Repo) ->
@@ -1222,6 +1227,34 @@ cherry_pick_conflict_test() ->
   ?assertEqual(ok, git:cherry_pick(R, Pick2)),
   ?assertMatch({ok, <<_/binary>>}, git:commit(R, "b picked")),
   ?assertEqual(["a.txt", "b.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% As git does, a cherry-pick is refused while the index has unmerged
+%% entries, here those of a merge left unfinished, and the merge's state is
+%% left as it was.
+cherry_pick_over_conflicts_test() ->
+  Dir    = "/tmp/egit_pick_unmerged_repo",
+  R      = local_repo(Dir),
+  Branch = string:trim(sh(Dir, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:branch_create(R, "other", [])),
+  ?assertEqual(ok, git:branch_create(R, "pick", [])),
+  ?assertEqual(ok, git:checkout(R, "other")),
+  {ok, _}    = commit_file(R, Dir, "a.txt", "other\n", "a on other"),
+  ?assertEqual(ok, git:checkout(R, "pick")),
+  {ok, Pick} = commit_file(R, Dir, "c.txt", "c\n", "c on pick"),
+  ?assertEqual(ok, git:checkout(R, Branch)),
+  {ok, _}    = commit_file(R, Dir, "a.txt", "main\n", "a on main"),
+  sh(Dir, "git merge other"),
+  ?assertEqual("UU a.txt\n", sh(Dir, "git status --porcelain")),
+  {ok, MergeMsg} = file:read_file(Dir ++ "/.git/MERGE_MSG"),
+  ?assertMatch({error, _}, git:cherry_pick(R, Pick)),
+  ?assertEqual("UU a.txt\n", sh(Dir, "git status --porcelain")),
+  %% The merge's state is left as it was.
+  ?assertEqual({ok, MergeMsg}, file:read_file(Dir ++ "/.git/MERGE_MSG")),
+  sh(Dir, "git merge --abort"),
+  ?assertEqual(ok, git:cherry_pick(R, Pick)),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "c picked")),
+  ?assertEqual(["a.txt", "c.txt"], head_files(Dir)),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
 reset_to_ref_test() ->
