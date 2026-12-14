@@ -248,7 +248,8 @@ Options map can include:
 - `headers` - Extra HTTP headers, a list of binaries `<<"Name: value">>`,
   e.g. `[<<"Authorization: Bearer ", Token/binary>>]`. libgit2 refuses a
   malformed header, and one it sets itself (`Host`, `User-Agent`,
-  `Content-Type`...). Badarg if not a list of non-empty binaries.
+  `Content-Type`...). Badarg if not a list of non-empty binaries, or if a
+  header holds a CR, LF or NUL byte.
 - `progress` - `{Pid, Ref}`: while the transfer runs, `Pid` (a local
   process) receives `{egit_progress, Ref, fetch | push, #{done => N,
   total => N, bytes => N}}`, at most about every 100 ms and always the last
@@ -2084,7 +2085,11 @@ network_options_badarg_test_() ->
   [?_assertError(badarg, git:clone(Url, Path, #{progress => P}))
    || P <- [self(), {me, make_ref()}, {self()}, [self(), make_ref()], {Remote, make_ref()}]] ++
   [?_assertError(badarg, git:clone(Url, Path, #{headers => H}))
-   || H <- [<<"Authorization: Bearer t">>, ["X: y"], [<<>>], [x]]].
+   || H <- [<<"Authorization: Bearer t">>, ["X: y"], [<<>>], [x]]] ++
+  %% No CR, LF or NUL: they would add headers or end the header block.
+  [?_assertError(badarg, git:clone(Url, Path, #{headers => [<<"X-A: a">>, H]}))
+   || H <- [<<"X-B: b\r\nX-C: c">>, <<"X-B: b\nX-C: c">>, <<"X-B: b\rc">>,
+            <<"X-B: b", 0, "c">>, <<"X-B: b\r\n\r\n">>]].
 
 set_ssl_cert_locations_test() ->
   ?assertError(badarg, git:set_ssl_cert_locations(nil, nil)),

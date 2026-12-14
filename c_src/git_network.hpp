@@ -34,7 +34,9 @@ struct CustomHeaders {
 
 // Reads the `headers` option of `opts` into `out`. Options that are not a
 // map, or have no `headers`, have none. False when `headers` is not a list
-// of non-empty binaries.
+// of non-empty binaries, or when one holds a CR, LF or NUL: libgit2 writes
+// each header as it is, so a value taken from elsewhere could otherwise add
+// headers, or end the request's header block.
 inline bool parse_headers(ErlNifEnv* env, ERL_NIF_TERM opts, CustomHeaders& out)
 {
   ERL_NIF_TERM list;
@@ -48,6 +50,9 @@ inline bool parse_headers(ErlNifEnv* env, ERL_NIF_TERM opts, CustomHeaders& out)
   while (enif_get_list_cell(env, list, &head, &list)) {
     if (!enif_inspect_binary(env, head, &bin) || bin.size == 0)
       return false;
+    for (size_t i = 0; i < bin.size; ++i)
+      if (bin.data[i] == '\r' || bin.data[i] == '\n' || bin.data[i] == '\0')
+        return false;
     out.values.push_back(bin_to_str(bin));
   }
 

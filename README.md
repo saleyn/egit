@@ -386,8 +386,10 @@ Repo = git:clone(
 For a server that authenticates with a token in a header rather than with
 credentials, pass the headers with `headers`, on `clone/3`, `fetch/3`,
 `pull/3` and `push/4`. Each is a binary, `<<"Name: value">>`; they go on
-every HTTP request of the operation. libgit2 refuses a malformed header, and
-one it sets itself (`Host`, `User-Agent`, `Content-Type`...).
+every HTTP request of the operation. A header holding a CR, LF or NUL byte is
+a badarg, so a value taken from elsewhere cannot add headers of its own.
+libgit2 refuses a malformed header, and one it sets itself (`Host`,
+`User-Agent`, `Content-Type`...).
 
 ```erlang
 Opts = #{headers => [<<"Authorization: Bearer ", Token/binary>>]},
