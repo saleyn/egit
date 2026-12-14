@@ -913,7 +913,8 @@ cherry_pick(Repo, CommitOID) when is_reference(Repo) ->
 Write a pack of the objects reachable from the `Wants` commits and not from the
 `Haves` ones to the file `Path`, as `git pack-objects --revs` does.
 
-`Wants` and `Haves` are full hex commit ids. Every want must be in the
+`Wants` and `Haves` are lists of full hex commit ids, as binaries or strings
+(a single id is still a list of one). Every want must be in the
 repository; a have it does not hold is skipped, as a receiver may hold commits
 this repository never saw. The pack is self-contained (not thin): its receiver
 indexes it with `pack_index/2`.
@@ -923,7 +924,15 @@ Returns `{ok, #{objects => N}}`, N the number of objects in the pack.
 -spec pack_build(repository(), [binary()|string()], [binary()|string()], binary()|string()) ->
         {ok, #{objects := non_neg_integer()}} | {error, binary()|atom()}.
 pack_build(Repo, Wants, Haves, Path) when is_reference(Repo), is_list(Wants), is_list(Haves) ->
-  pack_build_nif(Repo, [to_bin(W) || W <- Wants], [to_bin(H) || H <- Haves], to_bin(Path)).
+  pack_build_nif(Repo, ids_to_bin(Wants), ids_to_bin(Haves), to_bin(Path)).
+
+%% A list of ids, each a binary or a string. A single string in place of the
+%% list is {badarg, Ids}, not a failure on its first character.
+ids_to_bin(Ids) ->
+  case lists:all(fun(Id) -> is_binary(Id) orelse is_list(Id) end, Ids) of
+    true  -> [to_bin(Id) || Id <- Ids];
+    false -> erlang:error({badarg, Ids})
+  end.
 
 -doc """
 Index the pack file at `Path` into the repository: the pack and its `.idx` are
@@ -1422,6 +1431,9 @@ malformed_id_test() ->
      ?assertEqual(badarg, badarg_of(fun() -> git:pack_build(W, [Sha], [Id], Pack) end))
    end || Id <- Bad],
   ?assertMatch({error, _}, git:rev_parse(H, "refs/heads/x")),
+  %% A single id given as a string in place of a list of ids.
+  ?assertError({badarg, _}, git:pack_build(W, binary_to_list(Sha), [Base], Pack)),
+  ?assertError({badarg, _}, git:pack_build(W, [Sha], binary_to_list(Base), Pack)),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
 %% A badarg raised by the NIF, with or without its source location.
