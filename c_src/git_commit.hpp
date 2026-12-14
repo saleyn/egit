@@ -77,6 +77,9 @@ ERL_NIF_TERM lg2_commit(ErlNifEnv* env, git_repository* repo, std::string const&
 
   // The index is cached with the repository: read it again if another
   // process (git itself) changed it, or its tree would be committed.
+  // Without force, libgit2 compares the checksum that ends the index file
+  // (a hash of its whole content) with the one it read, not only stat
+  // data: a rewrite of the same size within one timestamp tick is seen.
   if (git_index_read(index, 0) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Could not read repository index");
 
