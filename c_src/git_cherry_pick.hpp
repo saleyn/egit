@@ -46,7 +46,9 @@ ERL_NIF_TERM lg2_cherry_pick(ErlNifEnv* env, git_repository* repo, std::string c
   if (git_index_conflict_iterator_new(&it, index) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Could not list the conflicts");
 
-  const git_index_entry *ancestor, *ours, *theirs;
+  const git_index_entry* ancestor;
+  const git_index_entry* ours;
+  const git_index_entry* theirs;
   while (git_index_conflict_next(&ancestor, &ours, &theirs, it) == GIT_OK) {
     auto entry = ours ? ours : theirs ? theirs : ancestor;
     conflicts.push_back(make_binary(env, std::string_view(entry->path)));
