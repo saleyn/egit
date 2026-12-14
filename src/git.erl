@@ -959,6 +959,10 @@ ref_set(Repo, Ref, OID, Force) when is_reference(Repo), is_boolean(Force) ->
 Delete the reference `Ref`, a full name under `refs/`, as `git update-ref -d`
 does, without touching HEAD, the index or the working tree. A missing `Ref`, or
 a name outside `refs/` (`HEAD`, `ORIG_HEAD`...), is an error.
+
+Deleting the current branch is allowed, as with `git update-ref -d`: HEAD
+still names it, so the repository is then on an unborn branch until the
+branch is set again (`ref_set/4`) or another one is checked out.
 """.
 -spec ref_delete(repository(), binary()|string()) -> ok | {error, binary()|atom()}.
 ref_delete(Repo, Ref) when is_reference(Repo) ->
@@ -1421,6 +1425,21 @@ ref_outside_refs_test() ->
   ?assertEqual(ok, git:ref_set(H, "refs/heads/x", Sha, false)),
   ?assertEqual({ok, Sha}, git:rev_parse(H, "refs/heads/x")),
   ?assertEqual(ok, git:ref_delete(H, "refs/heads/x")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Deleting the current branch leaves HEAD naming it, as git update-ref -d
+%% does: the branch is unborn until it is set again.
+ref_delete_current_branch_test() ->
+  {Dir, _W, H, Base} = writer_and_holder("/tmp/egit_ref_current"),
+  Holder = Dir ++ "/holder",
+  {ok, Head} = file:read_file(Holder ++ "/.git/HEAD"),
+  <<"ref: ", Branch0/binary>> = Head,
+  Branch = string:trim(Branch0),
+  ?assertEqual(ok, git:ref_delete(H, Branch)),
+  ?assertEqual({ok, Head}, file:read_file(Holder ++ "/.git/HEAD")),
+  ?assertMatch({error, _}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(ok, git:ref_set(H, Branch, Base, false)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
 %% A linked worktree checks out another branch, and its commits go to it.
