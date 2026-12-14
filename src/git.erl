@@ -982,6 +982,11 @@ this repository: the submodule is recorded without being checked out. Its
 `.gitmodules` section is the caller's to write and stage. An entry already at
 `Path` is replaced; `remove/2` drops it.
 
+A gitlink is a file in the index, so the call is refused with `{error, Reason}`
+where the index has entries under a directory `Path` (`"lib"` when
+`"lib/x.erl"` is tracked), or an entry at one of the directories of `Path`
+(`"a/b"` when `"a"` is tracked). Remove those entries first.
+
 Keep an empty directory at `Path` in the working tree, as git does for a
 submodule that is not checked out: without it, `status/1` reports the path as
 deleted and `add_all/1` stages its removal.
@@ -1520,6 +1525,25 @@ index_add_gitlink_test() ->
   ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", "abc")),
   ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", lists:duplicate(40, $z))),
   ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", <<Sha/binary, "0">>)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A gitlink never replaces the entries under a directory of the same name, nor
+%% an entry at one of its own directories.
+index_add_gitlink_collision_test() ->
+  Dir    = "/tmp/egit_gitlink_collision_repo",
+  R      = local_repo(Dir),
+  Sha    = list_to_binary(lists:duplicate(40, $1)),
+  ok     = filelib:ensure_dir(Dir ++ "/lib/x.erl"),
+  ok     = file:write_file(Dir ++ "/lib/x.erl", "x\n"),
+  git:add(R, "lib/x.erl"),
+  Paths  = fun() -> [P || #{path := P} <- git:list_index(R, [{fields, [path]}])] end,
+  Before = Paths(),
+  ?assertMatch({error, <<_/binary>>}, git:index_add_gitlink(R, "lib", Sha)),
+  ?assertMatch({error, <<_/binary>>}, git:index_add_gitlink(R, "lib/x.erl/y", Sha)),
+  ?assertEqual(Before, Paths()),
+  ?assertEqual(ok, git:index_add_gitlink(R, "lib/sub", Sha)),
+  ?assertEqual(ok, git:index_add_gitlink(R, "lib2", Sha)),
+  ?assertEqual(lists:sort([<<"lib/sub">>, <<"lib2">> | Before]), lists:sort(Paths())),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
 %% The term a NIF raised badarg on, with or without HAVE_SRCLOC.

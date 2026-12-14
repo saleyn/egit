@@ -115,6 +115,11 @@ ERL_NIF_TERM lg2_index(ErlNifEnv* env, git_repository* repo, ERL_NIF_TERM opts)
 // working tree, and the commit need not exist in this repository's object
 // database: the submodule is recorded without being checked out. An entry
 // already at `path` is replaced.
+//
+// A gitlink is a file entry: it is refused where the index has entries under a
+// directory `path` (`lib` when `lib/x.erl` is tracked), or an entry at one of
+// the directories of `path` (`a/b` when `a` is tracked). libgit2 would remove
+// those entries to make room.
 ERL_NIF_TERM lg2_index_add_gitlink(ErlNifEnv* env, git_repository* repo,
                                    std::string const& path, std::string const& sha)
 {
@@ -135,6 +140,14 @@ ERL_NIF_TERM lg2_index_add_gitlink(ErlNifEnv* env, git_repository* repo,
   SmartPtr<git_index> index(git_index_free);
   if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Failed to get repository index");
+
+  size_t pos;
+  if (git_index_find_prefix(&pos, index, (path + '/').c_str()) == GIT_OK) [[unlikely]]
+    return make_error(env, "Cannot add gitlink " + path + ": the index has entries under it");
+
+  for (auto slash = path.find('/'); slash != std::string::npos; slash = path.find('/', slash + 1))
+    if (auto dir = path.substr(0, slash); git_index_find(&pos, index, dir.c_str()) == GIT_OK) [[unlikely]]
+      return make_error(env, "Cannot add gitlink " + path + ": the index has an entry at " + dir);
 
   git_index_entry entry{};
   entry.mode = GIT_FILEMODE_COMMIT;
