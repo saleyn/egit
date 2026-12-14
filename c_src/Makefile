@@ -61,8 +61,11 @@ SRC_DIR     = $(CURDIR)
 SO_OUTPUT  ?= $(BASEDIR)/priv/$(PROJECT).so
 
 # Objects are built out of the source tree, so that a build leaves c_src
-# unchanged.
-OBJ_DIR    ?= $(BASEDIR)/_build/c_src
+# unchanged: in the application's directory under rebar3's build directory
+# (REBAR_BUILD_DIR, set for hooks), or the default profile's when make runs
+# on its own.
+BUILD_BASE :=  $(if $(REBAR_BUILD_DIR),$(REBAR_BUILD_DIR),$(BASEDIR)/_build/default)
+OBJ_DIR    ?= $(BUILD_BASE)/lib/egit/obj
 
 SOURCES    := $(wildcard $(SRC_DIR)/*.cpp)
 OBJECTS     = $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(SOURCES))
