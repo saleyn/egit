@@ -992,7 +992,7 @@ submodule that is not checked out: without it, `status/1` reports the path as
 deleted and `add_all/1` stages its removal.
 """.
 -spec index_add_gitlink(repository(), string()|binary(), string()|binary()) ->
-        ok | {error, term()}.
+        ok | {error, binary()|atom()}.
 index_add_gitlink(Repo, Path, CommitOID) when is_reference(Repo) ->
   index_add_gitlink_nif(Repo, to_bin(Path), to_bin(CommitOID)).
 
