@@ -920,6 +920,10 @@ this repository never saw. The pack is self-contained (not thin): its receiver
 indexes it with `pack_index/2`.
 
 Returns `{ok, #{objects => N}}`, N the number of objects in the pack.
+
+The pack is built in memory before it is written to `Path`, so it costs memory
+of its own size: fine for the commits of an exchange, costly for a large
+history. `pack_index/2` reads the file in chunks.
 """.
 -spec pack_build(repository(), [binary()|string()], [binary()|string()], binary()|string()) ->
         {ok, #{objects := non_neg_integer()}} | {error, binary()|atom()}.
