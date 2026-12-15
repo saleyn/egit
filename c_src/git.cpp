@@ -448,7 +448,7 @@ static ERL_NIF_TERM add_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
 static ERL_NIF_TERM commit_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
-  assert(argc == 2);
+  assert(argc == 2 || argc == 3);
 
   RepoRef repo(env, argv[0]);
   if (!repo) [[unlikely]]
@@ -458,7 +458,40 @@ static ERL_NIF_TERM commit_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
   if (!enif_inspect_binary(env, argv[1], &bin) || bin.size == 0) [[unlikely]]
     return enif_make_badarg(env);
 
-  return lg2_commit(env, repo->get(), bin_to_str(bin));
+  SmartPtr<git_signature> author(git_signature_free), committer(git_signature_free);
+  bool allow_empty = false;
+
+  if (argc == 3) {
+    ERL_NIF_TERM        opt, opts = argv[2];
+    int                 arity;
+    const ERL_NIF_TERM* kv;
+
+    while (enif_get_list_cell(env, opts, &opt, &opts)) {
+      if (!enif_get_tuple(env, opt, &arity, &kv) || arity != 2) [[unlikely]]
+        return raise_badarg_exception(env, opt);
+
+      if (enif_is_identical(kv[0], ATOM_ALLOW_EMPTY)) {
+        if      (enif_is_identical(kv[1], ATOM_TRUE))  allow_empty = true;
+        else if (enif_is_identical(kv[1], ATOM_FALSE)) allow_empty = false;
+        else [[unlikely]]
+          return raise_badarg_exception(env, opt);
+        continue;
+      }
+
+      SmartPtr<git_signature>* sig;
+      if      (enif_is_identical(kv[0], ATOM_AUTHOR))    sig = std::addressof(author);
+      else if (enif_is_identical(kv[0], ATOM_COMMITTER)) sig = std::addressof(committer);
+      else [[unlikely]]
+        return raise_badarg_exception(env, opt);
+
+      SmartPtr<git_signature> parsed(git_signature_free, parse_signature(env, kv[1]));
+      if (!parsed) [[unlikely]]
+        return raise_badarg_exception(env, opt);
+      sig->swap(parsed);
+    }
+  }
+
+  return lg2_commit(env, repo->get(), bin_to_str(bin), author.get(), committer.get(), allow_empty);
 }
 
 static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -575,6 +608,12 @@ static ERL_NIF_TERM config_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
     return enif_make_badarg(env);
 
   return lg2_config(env, argv[0], argv[1], argc == 3 ? argv[2] : 0);
+}
+
+static ERL_NIF_TERM config_delete_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+  assert(argc == 2);
+  return lg2_config(env, argv[0], argv[1], 0, true);
 }
 
 static ERL_NIF_TERM branch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -793,6 +832,23 @@ static ERL_NIF_TERM remove_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
 
   std::string path = bin_to_str(bin);
   return lg2_remove(env, repo->get(), path);
+}
+
+static ERL_NIF_TERM index_add_gitlink_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+  assert(argc == 3);
+
+  RepoRef repo(env, argv[0]);
+  if (!repo) [[unlikely]]
+    return repo.error();
+
+  ErlNifBinary path, sha;
+  if (!enif_inspect_binary(env, argv[1], &path) || path.size == 0) [[unlikely]]
+    return enif_make_badarg(env);
+  if (!enif_inspect_binary(env, argv[2], &sha)) [[unlikely]]
+    return enif_make_badarg(env);
+
+  return lg2_index_add_gitlink(env, repo->get(), bin_to_str(path), bin_to_str(sha));
 }
 
 static ERL_NIF_TERM move_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -1044,6 +1100,7 @@ static ErlNifFunc git_funcs[] =
 
   // Index operations - filesystem I/O
   {"add_nif",           3, add_nif,           ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"index_add_gitlink_nif", 3, index_add_gitlink_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
   // Checkout operations - filesystem I/O to update working tree
   {"checkout_nif",      3, checkout_nif,      ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -1054,6 +1111,7 @@ static ErlNifFunc git_funcs[] =
 
   // Commit operations - filesystem I/O to write objects
   {"commit_nif",        2, commit_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"commit_nif",        3, commit_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
 
   // Commit lookup - reads object database from filesystem
   {"commit_lookup_nif", 3, commit_lookup_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -1070,6 +1128,7 @@ static ErlNifFunc git_funcs[] =
   // Configuration operations - filesystem I/O to read/write config files
   {"config_get_nif",    2, config_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"config_set_nif",    3, config_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},
+  {"config_delete_nif", 2, config_delete_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},
 
   // Branch operations - filesystem I/O to manage branches
   {"branch_nif",        3, branch_nif,        ERL_NIF_DIRTY_JOB_IO_BOUND},

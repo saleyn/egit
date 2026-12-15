@@ -42,9 +42,9 @@ git:reflog(Repo, "main")
 -export([init/1, init/2, clone/2, clone/3, open/1, fetch/1, fetch/2, fetch/3,
          pull/1, pull/2, pull/3, push/1, push/2, push/3, push/4, commit_lookup/3]).
 -export([cat_file/2, cat_file/3, checkout/2, checkout/3]).
--export([add_all/1, add/2, add/3, commit/2,
+-export([add_all/1, add/2, add/3, commit/2, commit/3,
          rev_parse/2, rev_parse/3, rev_list/3]).
--export([config_get/2, config_set/3]).
+-export([config_get/2, config_set/3, config_delete/2]).
 -export([set_ssl_cert_locations/2]).
 -export([branch_create/2, branch_create/3]).
 -export([branch_rename/3, branch_rename/4,  branch_delete/2]).
@@ -55,7 +55,7 @@ git:reflog(Repo, "main")
 -export([list_tags/1, list_tags/2]).
 -export([status/1, status/2, reset/2, reset/3]).
 -export([blame/2, blame/3, describe/2, describe/3]).
--export([cherry_pick/2, reflog/2, remove/2, move/3]).
+-export([cherry_pick/2, reflog/2, remove/2, move/3, index_add_gitlink/3]).
 -export([diff/3, diff/4, merge/2, revert/2]).
 -export([rebase_init/2, rebase_next/1, rebase_finish/1, rebase_abort/1]).
 -export([stash_save/2, stash_list/1, stash_apply/2, stash_pop/2, stash_drop/2]).
@@ -81,6 +81,19 @@ repository is closed: calls on the handle then return `{error, closed}`.
   header      |
   tree_id.
 -type commit_opts()     :: [commit_opt()].
+
+-doc """
+A commit's author or committer: a name and an email, and optionally the time,
+in seconds since the epoch (now when absent), and its offset from UTC in
+seconds, a whole number of minutes (0 when absent). `commit_lookup/3` returns
+the `time` and `time_offset` to pass back.
+""".
+-type signature()       :: {Name :: binary()|string(), Email :: binary()|string()} |
+                           {Name :: binary()|string(), Email :: binary()|string(),
+                            Time :: integer()} |
+                           {Name :: binary()|string(), Email :: binary()|string(),
+                            Time :: integer(), OffsetSeconds :: integer()}.
+-type commit_sign_opt() :: {author, signature()} | {committer, signature()} | {allow_empty, boolean()}.
 -type cat_file_opt()    :: type | size | {abbrev, pos_integer()}.
 -type cat_file_opts()   :: [cat_file_opt()].
 -type checkout_opt()    :: force | verbose | perf.
@@ -185,6 +198,7 @@ Status function options
 -export_type([repository/0, commit_opts/0, cat_file_opt/0, checkout_opts/0, checkout_stats/0]).
 -export_type([rev_parse_opts/0, rev_list_opts/0, tag_opts/0, status_opts/0]).
 -export_type([list_index_opts/0, list_index_entry/0]).
+-export_type([signature/0]).
 
 -define(LIBNAME, ?MODULE).
 -define(NOT_LOADED_ERROR,
@@ -507,6 +521,29 @@ commit(_Repo, Comment) ->
   commit_nif(_Repo, to_bin(Comment)).
 
 -doc """
+Commit staged changes, as `commit/2`, with the given author and committer.
+
+Opts is a list of:
+
+- `{author, Signature}` - the commit's author
+- `{committer, Signature}` - the commit's committer
+- `{allow_empty, true}` - commit even when nothing is staged: a commit with
+  HEAD's tree, carrying only its message (`git commit --allow-empty`)
+
+Either one defaults to the repository's signature (`user.name`, `user.email`)
+at the current time. To keep another writer's commit as its own, pass its
+author, with its `time` and `time_offset` from `commit_lookup/3`.
+""".
+-spec commit(repository(), binary()|string(), [commit_sign_opt()]) ->
+        {ok, OID::binary()|nil} | {error, binary()|atom()}.
+commit(Repo, Comment, Opts) when is_list(Opts) ->
+  commit_nif(Repo, to_bin(Comment), [commit_opt(O) || O <- Opts]).
+
+commit_opt({allow_empty, _} = Opt) -> Opt;
+commit_opt({K, Sig})               -> {K, sign_to_bin(Sig)};
+commit_opt(Other)                  -> erlang:error(badarg, [Other]).
+
+-doc """
 Reverse parse a reference.
 See [https://git-scm.com/docs/git-rev-parse.html#_specifying_revisions]
 for the formats of a Spec.
@@ -632,6 +669,19 @@ ok
         ok | {error, binary()|atom()}.
 config_set(Src, Key, Val) ->
   config_set_nif(Src, to_bin(Key), to_bin(Val)).
+
+-doc """
+Delete a git configuration value: `{error, not_found}` when it is not set.
+Example:
+```
+1> git:config_delete(R, "user.name").
+ok
+```
+""".
+-spec config_delete(cfg_source(), binary()|string()) ->
+        ok | {error, binary()|atom()}.
+config_delete(Src, Key) ->
+  config_delete_nif(Src, to_bin(Key)).
 
 -doc """
 Set the CA certificates used to verify HTTPS remotes, for the whole runtime.
@@ -924,6 +974,29 @@ remove(Repo, Path) when is_reference(Repo) ->
   remove_nif(Repo, to_bin(Path)).
 
 -doc """
+Stage a gitlink: a submodule entry (mode 160000) at `Path`, pointing at the
+commit `CommitOID` (a full hex id) of another repository, and write the index.
+
+The working tree is neither read nor written, and the commit need not exist in
+this repository: the submodule is recorded without being checked out. Its
+`.gitmodules` section is the caller's to write and stage. An entry already at
+`Path` is replaced; `remove/2` drops it.
+
+A gitlink is a file in the index, so the call is refused with `{error, Reason}`
+where the index has entries under a directory `Path` (`"lib"` when
+`"lib/x.erl"` is tracked), or an entry at one of the directories of `Path`
+(`"a/b"` when `"a"` is tracked). Remove those entries first.
+
+Keep an empty directory at `Path` in the working tree, as git does for a
+submodule that is not checked out: without it, `status/1` reports the path as
+deleted and `add_all/1` stages its removal.
+""".
+-spec index_add_gitlink(repository(), string()|binary(), string()|binary()) ->
+        ok | {error, binary()|atom()}.
+index_add_gitlink(Repo, Path, CommitOID) when is_reference(Repo) ->
+  index_add_gitlink_nif(Repo, to_bin(Path), to_bin(CommitOID)).
+
+-doc """
 Move/rename a file in the index and write the index.
 """.
 -spec move(repository(), string()|binary(), string()|binary()) -> ok | {error, term()}.
@@ -1043,6 +1116,9 @@ to_bin(B) when is_list(B)   -> list_to_binary(B).
 nil_or_bin(nil) -> nil;
 nil_or_bin(B)   -> to_bin(B).
 
+sign_to_bin(Sig) when is_tuple(Sig), tuple_size(Sig) >= 2 ->
+  setelement(2, setelement(1, Sig, to_bin(element(1, Sig))), to_bin(element(2, Sig))).
+
 init_nif(Path, Opts) when is_binary(Path), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
@@ -1086,6 +1162,9 @@ checkout_nif(Repo, Revision, Opts) when is_reference(Repo), is_binary(Revision),
 commit_nif(Repo, Comment) when is_reference(Repo), is_binary(Comment) ->
   ?NOT_LOADED_ERROR.
 
+commit_nif(Repo, Comment, Opts) when is_reference(Repo), is_binary(Comment), is_list(Opts) ->
+  ?NOT_LOADED_ERROR.
+
 commit_lookup_nif(Repo, OID, Opts) when is_reference(Repo), is_binary(OID), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
@@ -1099,6 +1178,9 @@ config_get_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(K
   ?NOT_LOADED_ERROR.
 
 config_set_nif(Src, Key, Val) when is_reference(Src) orelse is_atom(Src), is_binary(Key), is_binary(Val) ->
+  ?NOT_LOADED_ERROR.
+
+config_delete_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(Key) ->
   ?NOT_LOADED_ERROR.
 
 remote_nif(Repo, _Op, Name, Opts) when is_reference(Repo), is_binary(Name), is_list(Opts) ->
@@ -1134,6 +1216,10 @@ reflog_nif(Repo, RefName) when is_reference(Repo), is_binary(RefName) ->
   ?NOT_LOADED_ERROR.
 
 remove_nif(Repo, Path) when is_reference(Repo), is_binary(Path) ->
+  ?NOT_LOADED_ERROR.
+
+index_add_gitlink_nif(Repo, Path, CommitOID)
+    when is_reference(Repo), is_binary(Path), is_binary(CommitOID) ->
   ?NOT_LOADED_ERROR.
 
 move_nif(Repo, OldPath, NewPath) when is_reference(Repo), is_binary(OldPath), is_binary(NewPath) ->
@@ -1356,6 +1442,132 @@ peer_with_library(Dir, Library) ->
 stop_peer(Peer, Dir) ->
   ok = peer:stop(Peer),
   ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% commit/3 records the given author and committer. A signature without a
+%% time is now; its offset must be a whole number of minutes.
+commit_signatures_test() ->
+  Dir = "/tmp/egit_sign_repo",
+  R   = local_repo(Dir),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  git:add(R, "b.txt"),
+  ?assertError(function_clause, git:commit(R, "b", [{author, {"x"}}])),
+  [?assertEqual(Bad, badarg(fun() -> git:commit(R, "b", [Bad]) end))
+   || Bad <- [{author, {<<"x">>, <<"y">>, now}},
+              {author, {<<"x">>, <<"y">>, 0, 30}},    % not whole minutes
+              {other,  {<<"x">>, <<"y">>}}]],
+  {ok, Sha} = git:commit(R, "b", [{author,    {"A", "a@example.com", 1700000000, 3600}},
+                                  {committer, {<<"C">>, <<"c@example.com">>}}]),
+  ?assertMatch(#{author := {<<"A">>, <<"a@example.com">>},
+                 committer := {<<"C">>, <<"c@example.com">>}},
+               git:commit_lookup(R, Sha, [author, committer])),
+  ?assertEqual("1700000000 +0100", log(Dir, "%at %ad", "--date=format:%z")),
+  %% time is the committer's: now.
+  #{time := Time} = git:commit_lookup(R, Sha, [time]),
+  ?assert(Time > 1700000000),
+  ok = file:write_file(Dir ++ "/c.txt", "c\n"),
+  git:add(R, "c.txt"),
+  {ok, _} = git:commit(R, "c", [{author, {"A", "a@example.com"}}]),
+  ?assertEqual("A a@example.com egit egit@example.com", log(Dir, "%an %ae %cn %ce", "")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% allow_empty commits HEAD's tree with only a message.
+commit_allow_empty_test() ->
+  Dir       = "/tmp/egit_empty_repo",
+  R         = local_repo(Dir),
+  {ok, Old} = git:rev_parse(R, "HEAD"),
+  ?assertEqual({ok, nil}, git:commit(R, "nothing", [])),
+  ?assertEqual({ok, nil}, git:commit(R, "nothing", [{allow_empty, false}])),
+  ?assertEqual({allow_empty, yes},
+               badarg(fun() -> git:commit(R, "bad", [{allow_empty, yes}]) end)),
+  {ok, Sha} = git:commit(R, "only a message\n\nTrailer: 1\n", [{allow_empty, true}]),
+  ?assertEqual({ok, Sha}, git:rev_parse(R, "HEAD")),
+  ?assertEqual({ok, Old}, git:rev_parse(R, "HEAD~1")),
+  ?assertEqual(git:rev_parse(R, "HEAD~1^{tree}"), git:rev_parse(R, "HEAD^{tree}")),
+  ?assertMatch(#{message := <<"only a message\n\nTrailer: 1\n">>},
+               git:commit_lookup(R, Sha, [message])),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+config_delete_test() ->
+  Dir = "/tmp/egit_config_repo",
+  R   = local_repo(Dir),
+  Key = "egit.test.key",
+  ?assertEqual({error, not_found}, git:config_delete(R, Key)),
+  ?assertEqual(ok, git:config_set(R, Key, "value")),
+  ?assertEqual({ok, <<"value">>}, git:config_get(R, Key)),
+  ?assertEqual(ok, git:config_delete(R, Key)),
+  ?assertEqual({error, not_found}, git:config_get(R, Key)),
+  ?assertEqual({error, not_found}, git:config_delete(R, Key)),
+  ?assertEqual(nomatch, string:find(sh(Dir, "cat .git/config"), "value")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A submodule recorded without being checked out: the commit is another
+%% repository's, and the path an empty directory.
+index_add_gitlink_test() ->
+  Dir    = "/tmp/egit_gitlink_repo",
+  R      = local_repo(Dir),
+  Sha    = list_to_binary(lists:duplicate(40, $1)),
+  ok     = file:make_dir(Dir ++ "/sub"),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha)),
+  ?assertMatch([#{mode := 8#160000, oid := Sha}],
+               [E || #{path := <<"sub">>} = E <- git:list_index(R, [{fields, [path, oid, mode]}])]),
+  {ok, _} = git:commit(R, "link sub"),
+  ?assertEqual("160000 commit " ++ binary_to_list(Sha) ++ "\tsub",
+               string:trim(sh(Dir, "git ls-tree HEAD sub"))),
+  ?assertEqual(#{}, git:status(R)),
+  Sha2   = list_to_binary(lists:duplicate(40, $2)),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha2)),
+  {ok, _} = git:commit(R, "move sub"),
+  ?assertEqual("160000 commit " ++ binary_to_list(Sha2) ++ "\tsub",
+               string:trim(sh(Dir, "git ls-tree HEAD sub"))),
+  ?assertEqual(ok, git:remove(R, "sub")),
+  {ok, _} = git:commit(R, "unlink sub"),
+  ?assertEqual("", sh(Dir, "git ls-tree HEAD sub")),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", "abc")),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", lists:duplicate(40, $z))),
+  ?assertMatch({error, _}, git:index_add_gitlink(R, "sub", <<Sha/binary, "0">>)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A gitlink never replaces the entries under a directory of the same name, nor
+%% an entry at one of its own directories.
+index_add_gitlink_collision_test() ->
+  Dir    = "/tmp/egit_gitlink_collision_repo",
+  R      = local_repo(Dir),
+  Sha    = list_to_binary(lists:duplicate(40, $1)),
+  ok     = filelib:ensure_dir(Dir ++ "/lib/x.erl"),
+  ok     = file:write_file(Dir ++ "/lib/x.erl", "x\n"),
+  git:add(R, "lib/x.erl"),
+  Paths  = fun() -> [P || #{path := P} <- git:list_index(R, [{fields, [path]}])] end,
+  Before = Paths(),
+  ?assertMatch({error, <<_/binary>>}, git:index_add_gitlink(R, "lib", Sha)),
+  ?assertMatch({error, <<_/binary>>}, git:index_add_gitlink(R, "lib/x.erl/y", Sha)),
+  ?assertEqual(Before, Paths()),
+  ?assertEqual(ok, git:index_add_gitlink(R, "lib/sub", Sha)),
+  ?assertEqual(ok, git:index_add_gitlink(R, "lib2", Sha)),
+  ?assertEqual(lists:sort([<<"lib/sub">>, <<"lib2">> | Before]), lists:sort(Paths())),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% As add/2 does, it keeps a change git itself made to the index on disk.
+index_add_gitlink_index_changed_on_disk_test() ->
+  Dir = "/tmp/egit_gitlink_index_repo",
+  R   = local_repo(Dir),
+  Sha = list_to_binary(lists:duplicate(40, $1)),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  sh(Dir, "git add b.txt"),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha)),
+  ?assertEqual("a.txt\nb.txt\nsub\n", sh(Dir, "git ls-files")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% The term a NIF raised badarg on, with or without HAVE_SRCLOC.
+badarg(Fun) ->
+  try Fun() of
+    Result -> {returned, Result}
+  catch
+    error:{badarg, Term}    -> Term;
+    error:{badarg, Term, _} -> Term
+  end.
+
+log(Dir, Format, Opts) ->
+  string:trim(sh(Dir, "git log -1 --format='" ++ Format ++ "' " ++ Opts)).
 
 %% A repository with a.txt committed, and a committer.
 local_repo(Dir) ->
@@ -2376,22 +2588,6 @@ assert_complete(Msgs, Op) ->
   ?assert(lists:any(fun({_, #{total := T}}) -> T > 0 end, Msgs)),
   {_, #{done := Done, total := Total}} = lists:last(Msgs),
   ?assertEqual(Total, Done).
-
-local_repo(Dir) ->
-  file:del_dir_r(Dir),
-  R  = git:init(Dir),
-  ok = git:config_set(R, "user.name",  "egit"),
-  ok = git:config_set(R, "user.email", "egit@example.com"),
-  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
-  R.
-
-commit_file(R, Dir, File, Data, Message) ->
-  ok = file:write_file(filename:join(Dir, File), Data),
-  git:add(R, File),
-  git:commit(R, Message).
-
-sh(Dir, Cmd) ->
-  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
 
 last_test() ->
   %% Delete the directory if test cases succeeded
