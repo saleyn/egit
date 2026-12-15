@@ -1546,6 +1546,17 @@ index_add_gitlink_collision_test() ->
   ?assertEqual(lists:sort([<<"lib/sub">>, <<"lib2">> | Before]), lists:sort(Paths())),
   ?assertEqual(ok, file:del_dir_r(Dir)).
 
+%% As add/2 does, it keeps a change git itself made to the index on disk.
+index_add_gitlink_index_changed_on_disk_test() ->
+  Dir = "/tmp/egit_gitlink_index_repo",
+  R   = local_repo(Dir),
+  Sha = list_to_binary(lists:duplicate(40, $1)),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  sh(Dir, "git add b.txt"),
+  ?assertEqual(ok, git:index_add_gitlink(R, "sub", Sha)),
+  ?assertEqual("a.txt\nb.txt\nsub\n", sh(Dir, "git ls-files")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
 %% The term a NIF raised badarg on, with or without HAVE_SRCLOC.
 badarg(Fun) ->
   try Fun() of

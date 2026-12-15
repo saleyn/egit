@@ -141,6 +141,10 @@ ERL_NIF_TERM lg2_index_add_gitlink(ErlNifEnv* env, git_repository* repo,
   if (git_repository_index(&index, repo) != GIT_OK) [[unlikely]]
     return make_git_error(env, "Failed to get repository index");
 
+  // Cached with the repository: read again if changed on disk since.
+  if (git_index_read(index, 0) != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Failed to read repository index");
+
   size_t pos;
   if (git_index_find_prefix(&pos, index, (path + '/').c_str()) == GIT_OK) [[unlikely]]
     return make_error(env, "Cannot add gitlink " + path + ": the index has entries under it");
