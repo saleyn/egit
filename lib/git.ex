@@ -9,7 +9,8 @@ defmodule Git do
       {:ok, {:ok, sha}} = Git.run(repo, :rev_parse, ["HEAD"])
 
   Local operations (`status/2`, `add/2`, `commit/2`, and any other function of
-  `:git` with `run/4`) return `{:ok, result}` or `{:error, reason}`.
+  `:git` with `run/4`, except the network ones) return `{:ok, result}` or
+  `{:error, reason}`.
 
   Network operations (`clone/3`, `fetch/3`, `pull/3`, `push/4`) return at once,
   and the calling process receives the result, in a `GenServer` or a LiveView
@@ -85,7 +86,8 @@ defmodule Git do
   Runs `:git.fun(handle, args...)` in the repository's process.
 
   The result is `{:ok, result}`, whatever `result` is, or `{:error, reason}` if
-  the function raises.
+  the function raises. `:clone`, `:fetch`, `:pull` and `:push` are refused with
+  `{:error, :network_operation}`: use the functions of this module.
   """
   @spec run(repo(), atom(), list(), timeout()) :: {:ok, term()} | {:error, reason()}
   def run(repo, fun, args \\ [], timeout \\ 15_000), do: :git_repo.run(repo, fun, args, timeout)

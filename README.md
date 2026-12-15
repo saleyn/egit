@@ -534,7 +534,7 @@ ok
 {ok,#{}}
 5> receive {egit, Repo, {fetch, Result1}} -> Result1 end.
 {error,{network,<<"Failed to fetch from origin: failed to resolve address for github.com"...>>}}
-6> git_repo:run(Repo, rev_parse, ["HEAD"]).   % Any other function of git
+6> git_repo:run(Repo, rev_parse, ["HEAD"]).   % Any other local function of git
 {ok,{ok,<<"dc89c6b26b22f41d34300654f8d36252925d5d67">>}}
 7> git_repo:close(Repo).
 ok

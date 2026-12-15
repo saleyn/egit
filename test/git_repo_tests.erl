@@ -24,6 +24,7 @@ tests() ->
    {clone_into_an_open_path,     fun clone_into_an_open_path/0},
    {progress_before_result,      fun progress_before_result/0},
    {network_does_not_block,      fun network_does_not_block/0},
+   {run_refuses_network,         fun run_refuses_network/0},
    {not_ready_while_cloning,     fun not_ready_while_cloning/0},
    {killed_operation,            fun killed_operation/0},
    {unreachable,                 fun unreachable/0},
@@ -170,6 +171,18 @@ network_does_not_block() ->
     {Close, ok} = timer:tc(fun() -> git_repo:close(R) end, millisecond),
     ?assert(Close < 1000),
     ?assertNot(is_process_alive(R))
+  end).
+
+%% They would block the repository's process: run/4 does not run them.
+run_refuses_network() ->
+  {_, R} = origin_and_clone(),
+  with_silent_server(fun(Url) ->
+    {ok, ok} = git_repo:run(R, remote_set_url, ["origin", Url]),
+    [?assertEqual({error, network_operation}, git_repo:run(R, Fun, Args))
+     || {Fun, Args} <- [{fetch, []}, {fetch, [<<"origin">>]}, {pull, [<<"origin">>]},
+                        {push, [<<"origin">>, []]}, {clone, [path("other")]}]],
+    ?assertEqual({error, network_operation}, git_repo:run(R, fetch)),
+    ?assertEqual({ok, #{}}, git_repo:status(R))
   end).
 
 not_ready_while_cloning() ->

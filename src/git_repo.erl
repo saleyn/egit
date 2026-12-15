@@ -21,7 +21,7 @@ A path has one process: opening it again returns the same one, until
 ## Local operations
 
 `status/1,2`, `add/2`, `commit/2`, and any other function of `m:git` with
-`run/2,3,4`. They run in the repository's process, one at a time, and return
+`run/2,3,4`, except the network ones. They run in the repository's process, one at a time, and return
 `{ok, Result}`, `Result` being what the function of `m:git` returns, or
 `{error, Reason}` if it raises.
 
@@ -37,6 +37,10 @@ result is sent to the calling process, as `t:event/0`:
 Each runs in a process of its own, with its own handle on the repository: local
 operations don't wait for it. A repository's network operations run one at a
 time, in the order they were asked for.
+
+While the repository is being cloned, they are not queued: `fetch`, `pull` and
+`push` send `{error, not_ready}` at once. Wait for the clone's result before
+asking for them.
 
 `deferred` is only sent when the application has a `m:git_network` module, and
 it says that the network is not available: the operation is on hold, with those
@@ -54,6 +58,8 @@ operation arrive before its result, if they are sent to the same process.
 - `{git, Term}`: anything else, with libgit2's message or the error raised.
 - `nif_not_loaded`: egit's library is not there.
 - `not_ready`: the repository is still being cloned.
+- `network_operation`: `run/2,3,4` was given `clone`, `fetch`, `pull` or `push`,
+  which have their own functions here.
 - `already_open`: the path to clone into has a process already.
 """.
 -behaviour(gen_server).
@@ -74,6 +80,7 @@ operation arrive before its result, if they are sent to the same process.
 -type reason() ::
         nif_not_loaded
       | not_ready
+      | network_operation
       | already_open
       | {network, binary()}
       | {certificate, binary()}
@@ -240,13 +247,21 @@ run(Repo, Fun, Args) -> run(Repo, Fun, Args, ?CALL_TIMEOUT).
 
 -doc """
 Run `git:Fun(Handle, Args...)` in the repository's process: any function of
-`m:git` whose first argument is the repository.
+`m:git` whose first argument is the repository, except the network ones.
+
+`clone`, `fetch`, `pull` and `push` would block the repository's process for the
+whole transfer: they return `{error, network_operation}`, and nothing runs. Use
+`clone/3`, `fetch/3`, `pull/3` and `push/4`.
 
 Returns `{ok, Result}`, whatever `Result` is (it may itself be an
 `{error, Reason}`), or `{error, Reason}` if the function raises. Exits after
 `Timeout` milliseconds, as `gen_server:call/3` does.
 """.
 -spec run(repo(), atom(), list(), timeout()) -> {ok, term()} | {error, reason()}.
+run(_Repo, Fun, Args, _Timeout)
+  when is_list(Args), (Fun =:= clone orelse Fun =:= fetch orelse
+                       Fun =:= pull  orelse Fun =:= push) ->
+  {error, network_operation};
 run(Repo, Fun, Args, Timeout) when is_atom(Fun), is_list(Args) ->
   gen_server:call(Repo, {run, Fun, Args}, Timeout).
 
