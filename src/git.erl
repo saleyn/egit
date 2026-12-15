@@ -59,6 +59,7 @@ git:reflog(Repo, "main")
 -export([diff/3, diff/4, merge/2, revert/2]).
 -export([rebase_init/2, rebase_next/1, rebase_finish/1, rebase_abort/1]).
 -export([stash_save/2, stash_list/1, stash_apply/2, stash_pop/2, stash_drop/2]).
+-export([pack_build/4, pack_index/2, ref_set/4, ref_delete/2, worktree_add/4]).
 
 -on_load(on_load/0).
 
@@ -959,6 +960,90 @@ cherry_pick(Repo, CommitOID) when is_reference(Repo) ->
   cherry_pick_nif(Repo, to_bin(CommitOID)).
 
 -doc """
+Write a pack of the objects reachable from the `Wants` commits and not from the
+`Haves` ones to the file `Path`, as `git pack-objects --revs` does.
+
+`Wants` and `Haves` are lists of full hex commit ids, as binaries or strings
+(a single id is still a list of one). Every want must be in the
+repository; a have it does not hold is skipped, as a receiver may hold commits
+this repository never saw. The pack is self-contained (not thin): its receiver
+indexes it with `pack_index/2`.
+
+Returns `{ok, #{objects => N}}`, N the number of objects in the pack.
+
+The pack is built in memory before it is written to `Path`, so it costs memory
+of its own size: fine for the commits of an exchange, costly for a large
+history. `pack_index/2` reads the file in chunks.
+""".
+-spec pack_build(repository(), [binary()|string()], [binary()|string()], binary()|string()) ->
+        {ok, #{objects := non_neg_integer()}} | {error, binary()|atom()}.
+pack_build(Repo, Wants, Haves, Path) when is_reference(Repo), is_list(Wants), is_list(Haves) ->
+  pack_build_nif(Repo, ids_to_bin(Wants), ids_to_bin(Haves), to_bin(Path)).
+
+%% A list of ids, each a binary or a string. A single string in place of the
+%% list is {badarg, Ids}, not a failure on its first character.
+ids_to_bin(Ids) ->
+  case lists:all(fun(Id) -> is_binary(Id) orelse is_list(Id) end, Ids) of
+    true  -> [to_bin(Id) || Id <- Ids];
+    false -> erlang:error({badarg, Ids})
+  end.
+
+-doc """
+Index the pack file at `Path` into the repository: the pack and its `.idx` are
+written to its `objects/pack`, after which its objects resolve. The file at
+`Path` is left as it is. No ref is changed: see `ref_set/4`.
+
+Returns `{ok, #{objects => N, received => M}}`: the objects indexed and those
+read from the pack. A corrupt or truncated pack is `{error, Reason}`, and
+leaves nothing in `objects/pack`.
+""".
+-spec pack_index(repository(), binary()|string()) ->
+        {ok, #{objects := non_neg_integer(), received := non_neg_integer()}} |
+        {error, binary()|atom()}.
+pack_index(Repo, Path) when is_reference(Repo) ->
+  pack_index_nif(Repo, to_bin(Path)).
+
+-doc """
+Point the reference `Ref`, a full name under `refs/` such as
+`refs/remotes/peer/<writer>/main`, at the object `OID`, a full hex id, as
+`git update-ref` does. Neither HEAD, the index nor the working tree is touched,
+even when `Ref` is the current branch. A name outside `refs/` (`HEAD`,
+`ORIG_HEAD`, `FETCH_HEAD`...) is an error.
+
+Without `Force`, an existing `Ref` is an error. The object must be in the
+repository.
+""".
+-spec ref_set(repository(), binary()|string(), binary()|string(), boolean()) ->
+        ok | {error, binary()|atom()}.
+ref_set(Repo, Ref, OID, Force) when is_reference(Repo), is_boolean(Force) ->
+  ref_set_nif(Repo, to_bin(Ref), to_bin(OID), Force).
+
+-doc """
+Delete the reference `Ref`, a full name under `refs/`, as `git update-ref -d`
+does, without touching HEAD, the index or the working tree. A missing `Ref`, or
+a name outside `refs/` (`HEAD`, `ORIG_HEAD`...), is an error.
+
+Deleting the current branch is allowed, as with `git update-ref -d`: HEAD
+still names it, so the repository is then on an unborn branch until the
+branch is set again (`ref_set/4`) or another one is checked out.
+""".
+-spec ref_delete(repository(), binary()|string()) -> ok | {error, binary()|atom()}.
+ref_delete(Repo, Ref) when is_reference(Repo) ->
+  ref_delete_nif(Repo, to_bin(Ref)).
+
+-doc """
+Add a linked worktree at `Path`, named `Name` (its directory under
+`.git/worktrees/`), with the existing local branch `Branch` checked out, as
+`git worktree add <Path> <Branch>`. `Path` must not exist, or be an empty
+directory, and `Branch` must not be checked out elsewhere. The worktree is
+then opened as a repository of its own, its commits going to `Branch`.
+""".
+-spec worktree_add(repository(), binary()|string(), binary()|string(), binary()|string()) ->
+        ok | {error, binary()|atom()}.
+worktree_add(Repo, Name, Path, Branch) when is_reference(Repo) ->
+  worktree_add_nif(Repo, to_bin(Name), to_bin(Path), to_bin(Branch)).
+
+-doc """
 Show reference logs.
 Returns a list of {OID, Message, Author, Time} tuples.
 """.
@@ -1174,6 +1259,24 @@ rev_parse_nif(Repo, Spec, Opts) when is_reference(Repo), is_binary(Spec), is_lis
 rev_list_nif(Repo, Specs, Opts) when is_reference(Repo), is_list(Specs), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
+pack_build_nif(Repo, Wants, Haves, Path)
+    when is_reference(Repo), is_list(Wants), is_list(Haves), is_binary(Path) ->
+  ?NOT_LOADED_ERROR.
+
+pack_index_nif(Repo, Path) when is_reference(Repo), is_binary(Path) ->
+  ?NOT_LOADED_ERROR.
+
+ref_set_nif(Repo, Ref, OID, Force)
+    when is_reference(Repo), is_binary(Ref), is_binary(OID), is_boolean(Force) ->
+  ?NOT_LOADED_ERROR.
+
+worktree_add_nif(Repo, Name, Path, Branch)
+    when is_reference(Repo), is_binary(Name), is_binary(Path), is_binary(Branch) ->
+  ?NOT_LOADED_ERROR.
+
+ref_delete_nif(Repo, Ref) when is_reference(Repo), is_binary(Ref) ->
+  ?NOT_LOADED_ERROR.
+
 config_get_nif(Src, Key) when is_reference(Src) orelse is_atom(Src), is_binary(Key) ->
   ?NOT_LOADED_ERROR.
 
@@ -1324,6 +1427,202 @@ status_loop(R, N) ->
     #{}             -> status_loop(R, N+1);
     {error, closed} -> {closed, N}
   end.
+
+%% Commits moved between two clones as a pack file, with no git server: the
+%% pack holds the objects reachable from the wants and not from the haves.
+pack_transfer_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack"),
+  {ok, Sha1} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, Sha2} = commit_file(W, Dir ++ "/writer", "c.txt", "c\n", "c"),
+  ?assertMatch({error, _}, git:rev_parse(H, <<Sha2/binary, "^{commit}">>)),
+  Pack   = Dir ++ "/sent.pack",
+  Before = pack_files(Dir ++ "/holder"),
+  %% Two commits, their two trees and the two new blobs.
+  ?assertEqual({ok, #{objects => 6}}, git:pack_build(W, [Sha2], [Base], Pack)),
+  ?assertEqual({ok, #{objects => 6, received => 6}}, git:pack_index(H, Pack)),
+  ?assertMatch([_, _], pack_files(Dir ++ "/holder") -- Before),
+  ?assertEqual({ok, Sha2}, git:rev_parse(H, <<Sha2/binary, "^{commit}">>)),
+  ?assertMatch(#{data := <<"c\n">>}, git:cat_file(H, <<Sha2/binary, ":c.txt">>, [])),
+  Ref = "refs/remotes/peer/main",
+  ?assertEqual(ok, git:ref_set(H, Ref, Sha2, false)),
+  ?assertEqual([Sha2, Sha1], git:rev_list(H, [binary_to_list(Base) ++ ".." ++ Ref], [])),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A have the builder never saw (the receiver's own commit) is skipped.
+pack_build_unknown_have_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack_have"),
+  {ok, Sha}     = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, Unknown} = commit_file(H, Dir ++ "/holder", "h.txt", "h\n", "h"),
+  ?assertEqual({ok, #{objects => 3}},
+               git:pack_build(W, [Sha], [Base, Unknown], Dir ++ "/sent.pack")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A truncated, corrupt or missing pack is an error, and leaves nothing in
+%% objects/pack.
+pack_index_broken_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_pack_broken"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  Pack      = Dir ++ "/sent.pack",
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Pack),
+  {ok, Bin} = file:read_file(Pack),
+  Before    = pack_files(Dir ++ "/holder"),
+  Size      = byte_size(Bin),
+  [begin
+     ok = file:write_file(Pack, Broken),
+     ?assertMatch({error, _}, git:pack_index(H, Pack)),
+     ?assertEqual(Before, pack_files(Dir ++ "/holder"))
+   end || Broken <- [binary:part(Bin, 0, Size div 2),
+                     <<(binary:part(Bin, 0, 12))/binary,
+                       (binary:copy(<<16#FF>>, Size - 12))/binary>>,
+                     <<"not a pack">>]],
+  ?assertMatch({error, _}, git:pack_index(H, Pack ++ ".missing")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% ref_set/4 and ref_delete/2 move refs as git update-ref does: HEAD, the
+%% index and the working tree are left alone, even for the current branch.
+ref_set_delete_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref"),
+  Holder    = Dir ++ "/holder",
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Dir ++ "/sent.pack"),
+  {ok, _}   = git:pack_index(H, Dir ++ "/sent.pack"),
+  Ref       = "refs/remotes/peer/main",
+  ?assertEqual(ok, git:ref_set(H, Ref, Sha, false)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, Ref)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(#{}, git:status(H)),
+  %% An existing ref moves only when forced.
+  ?assertMatch({error, _}, git:ref_set(H, Ref, Base, false)),
+  ?assertEqual(ok, git:ref_set(H, Ref, Base, true)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, Ref)),
+  ?assertEqual(ok, git:ref_delete(H, Ref)),
+  ?assertMatch({error, _}, git:rev_parse(H, Ref)),
+  ?assertMatch({error, _}, git:ref_delete(H, Ref)),
+  %% The current branch, forced: HEAD follows, the working tree does not.
+  Branch    = "refs/heads/" ++ string:trim(sh(Holder, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:ref_set(H, Branch, Sha, true)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, "HEAD")),
+  ?assertNot(filelib:is_file(Holder ++ "/b.txt")),
+  %% An object the repository does not hold, or a malformed id.
+  ?assertMatch({error, _}, git:ref_set(H, Ref, lists:duplicate(40, $1), false)),
+  ?assertMatch({error, _}, git:ref_set(H, Ref, "abc", false)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% An object id is exactly 40 hex characters: a short, a long or a non-hex one
+%% is refused, never cut to its first 40 characters.
+malformed_id_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref_ids"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  Pack      = Dir ++ "/sent.pack",
+  Bad       = [binary:part(Sha, 0, 39), <<Sha/binary, "0">>, binary:copy(<<"z">>, 40)],
+  [begin
+     ?assertMatch({error, _}, git:ref_set(H, "refs/heads/x", Id, false)),
+     ?assertEqual(badarg, badarg_of(fun() -> git:pack_build(W, [Id], [Base], Pack) end)),
+     ?assertEqual(badarg, badarg_of(fun() -> git:pack_build(W, [Sha], [Id], Pack) end))
+   end || Id <- Bad],
+  ?assertMatch({error, _}, git:rev_parse(H, "refs/heads/x")),
+  %% A single id given as a string in place of a list of ids.
+  ?assertError({badarg, _}, git:pack_build(W, binary_to_list(Sha), [Base], Pack)),
+  ?assertError({badarg, _}, git:pack_build(W, [Sha], binary_to_list(Base), Pack)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A badarg raised by the NIF, with or without its source location.
+badarg_of(F) ->
+  try F() of
+    Other -> {returned, Other}
+  catch
+    error:{badarg, _}    -> badarg;
+    error:{badarg, _, _} -> badarg
+  end.
+
+%% Only names under refs/ move: HEAD is never detached, and ORIG_HEAD and the
+%% like are refused.
+ref_outside_refs_test() ->
+  {Dir, W, H, Base} = writer_and_holder("/tmp/egit_ref_names"),
+  {ok, Sha} = commit_file(W, Dir ++ "/writer", "b.txt", "b\n", "b"),
+  {ok, _}   = git:pack_build(W, [Sha], [Base], Dir ++ "/sent.pack"),
+  {ok, _}   = git:pack_index(H, Dir ++ "/sent.pack"),
+  [?assertMatch({error, _}, git:ref_set(H, Name, Sha, true))
+   || Name <- ["HEAD", "ORIG_HEAD", <<"FETCH_HEAD">>, "heads/main"]],
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertMatch({ok, <<"ref: ", _/binary>>}, file:read_file(Dir ++ "/holder/.git/HEAD")),
+  [?assertMatch({error, _}, git:ref_delete(H, Name)) || Name <- ["HEAD", "ORIG_HEAD"]],
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(ok, git:ref_set(H, "refs/heads/x", Sha, false)),
+  ?assertEqual({ok, Sha}, git:rev_parse(H, "refs/heads/x")),
+  ?assertEqual(ok, git:ref_delete(H, "refs/heads/x")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Deleting the current branch leaves HEAD naming it, as git update-ref -d
+%% does: the branch is unborn until it is set again.
+ref_delete_current_branch_test() ->
+  {Dir, _W, H, Base} = writer_and_holder("/tmp/egit_ref_current"),
+  Holder = Dir ++ "/holder",
+  {ok, Head} = file:read_file(Holder ++ "/.git/HEAD"),
+  <<"ref: ", Branch0/binary>> = Head,
+  Branch = string:trim(Branch0),
+  ?assertEqual(ok, git:ref_delete(H, Branch)),
+  ?assertEqual({ok, Head}, file:read_file(Holder ++ "/.git/HEAD")),
+  ?assertMatch({error, _}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(ok, git:ref_set(H, Branch, Base, false)),
+  ?assertEqual({ok, Base}, git:rev_parse(H, "HEAD")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A linked worktree checks out another branch, and its commits go to it.
+worktree_add_test() ->
+  Dir      = "/tmp/egit_worktree",
+  file:del_dir_r(Dir),
+  R        = local_repo(Dir ++ "/main"),
+  {ok, Base} = git:rev_parse(R, "HEAD"),
+  ok       = git:branch_create(R, "topic", []),
+  Path     = Dir ++ "/topic",
+  ?assertEqual(ok, git:worktree_add(R, "topic", Path, "topic")),
+  {ok, Gitdir} = file:read_file(Path ++ "/.git"),
+  ?assertMatch(<<"gitdir: ", _/binary>>, Gitdir),
+  ?assertEqual({ok, <<"a\n">>}, file:read_file(Path ++ "/a.txt")),
+  WT       = git:open(Path),
+  {ok, Sha} = commit_file(WT, Path, "t.txt", "t\n", "on topic"),
+  ?assertEqual({ok, Sha}, git:rev_parse(R, "refs/heads/topic")),
+  ?assertEqual({ok, Base}, git:rev_parse(R, "HEAD")),
+  ?assertNot(filelib:is_file(Dir ++ "/main/t.txt")),
+  %% A branch checked out elsewhere, or a missing one, cannot be added.
+  ?assertMatch({error, _}, git:worktree_add(R, "again", Path ++ "2", "topic")),
+  ?assertMatch({error, _}, git:worktree_add(R, "none", Path ++ "3", "nope")),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Once the repository is closed by its owner's exit, the pack, ref and
+%% worktree calls return {error, closed}, as the others do.
+packs_refs_closed_test() ->
+  Dir = "/tmp/egit_packs_refs_closed",
+  {Owner, R} = open_in_owner(Dir),
+  stop_owner(Owner),
+  ?assertEqual({error, closed}, wait_closed(R, 100)),
+  Id  = binary:copy(<<"1">>, 40),
+  [?assertEqual({error, closed}, Call()) || Call <- [
+     fun() -> git:pack_build(R, [Id], [], Dir ++ "/sent.pack") end,
+     fun() -> git:pack_index(R, Dir ++ "/sent.pack") end,
+     fun() -> git:ref_set(R, "refs/heads/x", Id, true) end,
+     fun() -> git:ref_delete(R, "refs/heads/x") end,
+     fun() -> git:worktree_add(R, "wt", Dir ++ "/wt", "main") end]],
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% An origin, and two clones of it with their own committers: the writer's
+%% commits reach the holder only as packs.
+writer_and_holder(Dir) ->
+  file:del_dir_r(Dir),
+  Origin = local_repo(Dir ++ "/origin"),
+  {ok, Base} = git:rev_parse(Origin, "HEAD"),
+  [W, H] = [begin
+              R = git:clone("file://" ++ Dir ++ "/origin", Dir ++ "/" ++ Name),
+              ok = git:config_set(R, "user.name",  Name),
+              ok = git:config_set(R, "user.email", Name ++ "@example.com"),
+              R
+            end || Name <- ["writer", "holder"]],
+  {Dir, W, H, Base}.
+
+pack_files(Dir) ->
+  {ok, Files} = file:list_dir(Dir ++ "/.git/objects/pack"),
+  lists:sort(Files).
 
 %% The index is cached with the repository: a change git itself made to it
 %% on disk is kept by add/2, remove/2 and commit/2.

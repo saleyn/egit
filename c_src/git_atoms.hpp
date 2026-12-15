@@ -140,6 +140,8 @@ static ERL_NIF_TERM ATOM_PRIVKEY;
 static ERL_NIF_TERM ATOM_PUBKEY;
 static ERL_NIF_TERM ATOM_PASSPHRASE;
 static ERL_NIF_TERM ATOM_SKIP;
+static ERL_NIF_TERM ATOM_OBJECTS;
+static ERL_NIF_TERM ATOM_RECEIVED;
 static ERL_NIF_TERM ATOM_PROGRESS;
 static ERL_NIF_TERM ATOM_EGIT_PROGRESS;
 static ERL_NIF_TERM ATOM_TOTAL;
@@ -288,6 +290,8 @@ inline void init_atoms(ErlNifEnv* env)
   ATOM_PUBKEY            = enif_make_atom(env, "pubkey");
   ATOM_PASSPHRASE        = enif_make_atom(env, "passphrase");
   ATOM_SKIP              = enif_make_atom(env, "skip");
+  ATOM_OBJECTS           = enif_make_atom(env, "objects");
+  ATOM_RECEIVED          = enif_make_atom(env, "received");
   ATOM_PROGRESS          = enif_make_atom(env, "progress");
   ATOM_EGIT_PROGRESS     = enif_make_atom(env, "egit_progress");
   ATOM_TOTAL             = enif_make_atom(env, "total");

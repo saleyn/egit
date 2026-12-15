@@ -229,6 +229,19 @@ inline std::string oid_to_str(git_object const* oid, int abbrev = GIT_OID_SHA1_H
   return oid_to_str(git_object_id(oid), abbrev);
 }
 
+// A full hex object id: exactly GIT_OID_SHA1_HEXSIZE hex characters.
+// git_oid_fromstr() reads the first 40 characters and ignores the rest, so a
+// longer string would be cut short rather than refused.
+inline bool str_to_oid(std::string const& str, git_oid& oid) {
+  if (str.size() != GIT_OID_SHA1_HEXSIZE)
+    return false;
+#ifdef GIT_EXPERIMENTAL_SHA256
+  return git_oid_fromstrn(&oid, str.data(), str.size(), GIT_OID_SHA1) == GIT_OK;
+#else
+  return git_oid_fromstrn(&oid, str.data(), str.size()) == GIT_OK;
+#endif
+}
+
 inline std::string atom_to_str(ErlNifEnv* env, ERL_NIF_TERM atom) {
   unsigned int len;
   if (!enif_get_atom_length(env, atom, &len, AM_ENCODING))
