@@ -1,10 +1,11 @@
-{application,egit,
-             [{description,"Native git Erlang interface library"},
-              {vsn,"0.3.0"},
-              {registered,[]},
-              {modules,[git]},
-              {env,[]},
-              {applications,[kernel,stdlib]},
-              {exclude_paths,["c_src/fmt","priv/git.so","c_src/egit.o"]},
-              {licenses,["Apache-2.0"]},
-              {links,[{"GitHub","https://github.com/saleyn/egit"}]}]}.
+{application,egit, [
+  {description,   "Native git Erlang interface library"},
+  {vsn,           "0.3.1"},
+  {registered,    []},
+  {modules,       [git]},
+  {env,           []},
+  {applications,  [kernel,stdlib]},
+  {exclude_paths, ["c_src/fmt", "priv/git.so"]},
+  {licenses,      ["Apache-2.0"]},
+  {links,         [{"GitHub","https://github.com/saleyn/egit"}]}
+]}.

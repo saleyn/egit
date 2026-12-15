@@ -110,6 +110,7 @@ ERL_NIF_TERM lg2_index(ErlNifEnv* env, git_repository* repo, ERL_NIF_TERM opts)
 
   return enif_make_list_from_array(env, &res.front(), res.size());
 }
+
 // Stage a gitlink: a submodule entry (mode 160000) at `path`, pointing at the
 // commit `sha` of another repository. Nothing is read from or written to the
 // working tree, and the commit need not exist in this repository's object

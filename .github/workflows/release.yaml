@@ -1,0 +1,261 @@
+name:     Tag and Release
+run-name: Tag and Release ${{ github.ref_name }} (${{ github.event_name }}) by ${{ github.actor }}
+
+on:
+  # Release only after the "Build" workflow has finished on main. CI runs
+  # on the push that merges a PR, so merging alone does not release.
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:   # releases the main branch only
+
+env:
+  # Number of most-recent Hex.pm releases to keep active (not retire).
+  KEEP_RELEASES: 5
+
+jobs:
+  detect:
+    name: Detect latest hex.pm release
+    runs-on: ubuntu-latest
+    # Only a successful CI run of a push to main may release. CI runs for
+    # pull requests are excluded, so unreviewed code cannot be tagged. A manual
+    # run must also start from main: it would otherwise release any branch's commit.
+    if: >
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    outputs:
+      should_tag: ${{ steps.resolve.outputs.should_tag }}
+      version:    ${{ steps.resolve.outputs.version }}
+      commit:     ${{ steps.resolve.outputs.commit }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Tag the commit that the successful CI run tested, not whatever
+          # main points to when this job runs. workflow_dispatch has no
+          # workflow_run, so it uses the commit it was started on (always main).
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: resolve
+        run: |
+          # Read current version from egit.app.src in HEAD
+          VERSION=$(sed -nE 's/.*\{vsn,\s*"([^"]+)".*/\1/p' src/egit.app.src | head -n1)
+
+          # Get the HEAD commit
+          COMMIT=$(git rev-parse HEAD)
+
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: Could not read version from src/egit.app.src"
+            echo "should_tag=false" >> $GITHUB_OUTPUT
+            echo "commit=$COMMIT"   >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "DEBUG: Found version $VERSION in src/egit.app.src"
+
+          # Check if this version is already tagged
+          if git tag -l "$VERSION" | grep -q .; then
+            echo "ERROR: Tag $VERSION already exists, skipping"
+            echo "version=$VERSION" >> $GITHUB_OUTPUT
+            echo "commit=$COMMIT"   >> $GITHUB_OUTPUT
+            echo "should_tag=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "SUCCESS: Found untagged version $VERSION at commit ${COMMIT:0:7}"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "commit=$COMMIT"   >> $GITHUB_OUTPUT
+          echo "should_tag=true"  >> $GITHUB_OUTPUT
+
+      - name: Summary
+        run: |
+          echo "### Release Detection Summary" >> $GITHUB_STEP_SUMMARY
+          echo >> $GITHUB_STEP_SUMMARY
+          echo "- **Version**: ${{ steps.resolve.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Should Tag**: ${{ steps.resolve.outputs.should_tag }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit**: ${{ steps.resolve.outputs.commit }}" >> $GITHUB_STEP_SUMMARY
+
+  create-tag:
+    name: Create Tag
+    runs-on: ubuntu-latest
+    needs: [detect]
+    if: needs.detect.outputs.should_tag == 'true'
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # Don't let checkout persist its own GITHUB_TOKEN credential helper —
+          # it conflicts with (and wins over) the RELEASE_PAT we embed in the
+          # push URL below, causing the push to authenticate as
+          # github-actions[bot] (which lacks permission) instead of RELEASE_PAT.
+          persist-credentials: false
+
+      - name: Create and push tag ${{ needs.detect.outputs.version }}
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+        run: |
+          VERSION="${{ needs.detect.outputs.version }}"
+          COMMIT="${{ needs.detect.outputs.commit }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          REMOTE="https://x-access-token:${RELEASE_PAT}@github.com/${{ github.repository }}.git"
+
+          git tag "$VERSION" "$COMMIT"
+          git push "$REMOTE" "$VERSION"
+
+  create-github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [detect, create-tag]
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get optional changelog entry
+        id: changelog
+        run: |
+          # Extract changelog for this version
+          VERSION="${{ needs.detect.outputs.version }}"
+          # Look for the version in CHANGELOG.md or fall back to generated notes
+          if [ -f "CHANGELOG.md" ]; then
+            # Extract section between version header and next version header
+            awk "/^## ${VERSION#v}/{flag=1;next}/^## v[0-9]/{flag=0}flag" CHANGELOG.md > changelog.txt
+            if [ -s changelog.txt ]; then
+              echo "has_changelog=true" >> $GITHUB_OUTPUT
+            else
+              echo "has_changelog=false" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "has_changelog=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create Github Release ${{ needs.detect.outputs.version }}
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ needs.detect.outputs.version }}
+          body_path: ${{ steps.changelog.outputs.has_changelog == 'true' && 'changelog.txt' || '' }}
+          generate_release_notes: ${{ steps.changelog.outputs.has_changelog != 'true' }}
+          draft: false
+          prerelease: ${{ contains(needs.detect.outputs.version, 'alpha') || contains(needs.detect.outputs.version, 'beta') || contains(needs.detect.outputs.version, 'rc') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Summary for Release ${{ needs.detect.outputs.version }}
+        run: |
+          VERSION="${{ needs.detect.outputs.version }}"
+          COMMIT="${{ needs.detect.outputs.commit }}"
+          echo "### :label: Created a tagged release \`$VERSION\` at \`${COMMIT:0:7}\`" >> $GITHUB_STEP_SUMMARY
+
+  publish-to-hex:
+    name: Publish to Hex.pm
+    runs-on: ubuntu-latest
+    needs: [detect, create-github-release]
+    permissions:
+      contents: read
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install libgit2
+        # The rebar3 build compiles the NIF in c_src, which needs libgit2.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgit2-dev g++-14
+
+      - name: Setup Rebar3
+        uses: erlef/setup-beam@v1
+        with:
+          # Latest that excludes pre-releases
+          otp-version:    "> 0"
+          rebar3-version: latest
+          hexpm-mirrors: |
+            https://builds.hex.pm
+            https://cdn.jsdelivr.net/hex
+
+      - name: Publish to Hex.pm
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+          CXX: g++-14
+        run: |
+          VERSION="${{ needs.detect.outputs.version }}"
+          APP="egit"
+          echo "Publishing $APP $VERSION"
+
+          REPLACE_FLAG=""
+          if curl -fsSL "https://hex.pm/api/packages/$APP/releases/$VERSION" -o /tmp/hex_release.json 2>/dev/null; then
+            INSERTED_AT=$(jq -r '.inserted_at // .insertedAt // ""' /tmp/hex_release.json)
+            if [ -n "$INSERTED_AT" ]; then
+              INSERTED_EPOCH=$(date -u -d "$INSERTED_AT" +%s 2>/dev/null || true)
+              if [ -n "$INSERTED_EPOCH" ]; then
+                NOW_EPOCH=$(date -u +%s)
+                AGE_SECONDS=$((NOW_EPOCH - INSERTED_EPOCH))
+                if [ "$AGE_SECONDS" -le 3600 ]; then
+                  REPLACE_FLAG="--replace"
+                fi
+              fi
+            fi
+          fi
+
+          rebar3 hex publish -r hexpm --yes $REPLACE_FLAG
+
+      - name: Retire prior versions
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          set +e
+          APP="egit"
+
+          # Releases are returned newest-first. Limit the list to the most recent
+          # KEEP_RELEASES + 5 versions so the retirement pass only evaluates a
+          # bounded recent window rather than the whole history.
+          VSNS=$(curl -fsS "https://hex.pm/api/packages/$APP" | jq -r '.releases[0:'"$((KEEP_RELEASES + 5))"'] | .[].version')
+
+          if [ -z "$VSNS" ]; then
+            echo "$APP: no releases were found on Hex"
+            exit 0
+          fi
+
+          echo "Releases (newest first):"
+          printf '%s\n' "$VSNS"
+
+          # Keep the KEEP_RELEASES most recent versions untouched; only
+          # consider retiring anything older than that.
+          KEEP=$(printf '%s\n' "$VSNS" | head -n "$KEEP_RELEASES")
+          CANDIDATES=$(printf '%s\n' "$VSNS" | tail -n +"$((KEEP_RELEASES + 1))")
+
+          if [ -z "$CANDIDATES" ]; then
+            echo "$APP: $KEEP_RELEASES or fewer releases, nothing to retire"
+            exit 0
+          fi
+
+          echo "Keeping latest versions:"
+          printf '%s\n' "$KEEP"
+
+          for VSN in $CANDIDATES; do
+            RETIREMENT=$(curl -fsS "https://hex.pm/api/packages/$APP/releases/$VSN" | jq -r '.retirement')
+            if [ "$RETIREMENT" = "null" ]; then
+              echo "Retiring version $VSN of $APP on Hex..."
+              rebar3 hex retire $APP $VSN deprecated --message "Deprecated"
+            else
+              echo "$APP $VSN is already retired, skipping"
+            fi
+          done

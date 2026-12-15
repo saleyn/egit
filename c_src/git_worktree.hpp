@@ -7,8 +7,8 @@
 #include <git2/worktree.h>
 
 ERL_NIF_TERM lg2_worktree_add(
-  ErlNifEnv* env, git_repository* repo, std::string const& name, std::string const& path,
-  std::string const& branch)
+  ErlNifEnv* env, git_repository* repo, std::string const& name,
+  std::string const& path, std::string const& branch)
 {
   SmartPtr<git_reference> ref(git_reference_free);
   if (git_branch_lookup(&ref, repo, branch.c_str(), GIT_BRANCH_LOCAL) != GIT_OK)

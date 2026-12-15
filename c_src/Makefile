@@ -6,17 +6,18 @@ PROJECT		:= $(strip $(PROJECT))
 ERL_CXXFLAGS ?= $(shell erl -noshell -noinput -eval "io:format(\"-I~ts/erts-~ts/include -I~ts\", [code:root_dir(), erlang:system_info(version), code:lib_dir(erl_interface, include)]), halt(0).")
 ERL_LDFLAGS  ?= $(shell erl -noshell -noinput -eval "io:format(\"-L~ts\", [code:lib_dir(erl_interface, lib)]), halt(0).")
 
-ifneq ($(shell which g++),)
-  CXX ?= g++
-else ifneq ($(shell which clang++),)
-  CXX ?= clang++
-else
-  CXX ?= g++
+# make defines CXX (as g++) by default, so only an unset-by-user CXX is replaced.
+ifeq ($(origin CXX),default)
+  ifneq ($(shell which g++),)
+    CXX = g++
+  else ifneq ($(shell which clang++),)
+    CXX = clang++
+  endif
 endif
 
 DEBUG     ?= 0
 NIF_DEBUG ?= $(DEBUG)
-NIF_PRINT := $(if $(NIF_PRINT),-DNIF_DEBUG)
+NIF_TRACE := $(if $(NIF_TRACE),-DNIF_DEBUG)
 CXX_VSN   ?= $(shell $(CXX) --version | sed -n '1s/^[^0-9]\+\([0-9]\+\)\(.[0-9-]\)\+.*$$/\1/p')
 
 ifeq ($(basename $(CXX)),g++)
@@ -34,7 +35,9 @@ HAVE_SRCLOC ?= $(C20_FEATURES)
 HAVE_FMTLIB := $(shell pkg-config --cflags fmt)
 FMTLIB_ARGS := -DFMT_HEADER_ONLY $(if $(HAVE_FMTLIB),$(HAVE_FMTLIB),-Ifmt/include) -Wno-array-bounds -Wno-stringop-overflow
 
-CPPFLAGS += \
+# The flag variables use := so that the shell commands in them run once per
+# make invocation, not once per recipe line (each object file and the link).
+CPPFLAGS := $(CPPFLAGS) \
   $(if $(findstring $(HAVE_FORMAT),1),-DHAVE_FORMAT,$(FMTLIB_ARGS)) \
   $(if $(findstring $(HAVE_SRCLOC),1),-DHAVE_SRCLOC) \
   $(shell pkg-config --cflags libgit2)
@@ -49,8 +52,8 @@ endif
 
 CXXFLAGS   ?= -finline-functions -Wall -std=c++20
 
-CXXFLAGS   += $(OPTIMIZE) -fPIC $(ERL_CXXFLAGS)
-LDFLAGS    += $(ERL_LDFLAGS) -lei $(shell pkg-config --libs libgit2) -shared
+CXXFLAGS   := $(CXXFLAGS) $(OPTIMIZE) -fPIC $(ERL_CXXFLAGS)
+LDFLAGS    := $(LDFLAGS) $(ERL_LDFLAGS) -lei $(shell pkg-config --libs libgit2) -shared
 
 UNAME_SYS  := $(shell uname -s)
 ifeq ($(UNAME_SYS),Darwin)
@@ -70,18 +73,19 @@ OBJ_DIR    ?= $(BUILD_BASE)/lib/egit/obj
 SOURCES    := $(wildcard $(SRC_DIR)/*.cpp)
 OBJECTS     = $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(SOURCES))
 
-COMPILE_CPP = $(CXX) $(CXXFLAGS) $(CPPFLAGS) $(NIF_PRINT) -c
+COMPILE_CPP = $(CXX) $(CXXFLAGS) $(CPPFLAGS) $(NIF_TRACE) -c
 
 # Targets
 
 all: $(SO_OUTPUT)
 
 clean:
-	rm -f $(SO_OUTPUT) $(OBJECTS)
+	@rm -f $(SO_OUTPUT)
+	@rm -fr $(OBJ_DIR)
 
 info:
 	@echo CXX=$(CXX)
-	@echo NIF_PRINT=$(NIF_PRINT)
+	@echo NIF_TRACE=$(NIF_TRACE)
 	@echo NIF_DEBUG=$(NIF_DEBUG)
 	@echo COMPILE_CPP=$(COMPILE_CPP)
 
@@ -91,9 +95,8 @@ $(SO_OUTPUT): $(OBJECTS)
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp $(wildcard $(SRC_DIR)/*.hpp)
 	@mkdir -p $(@D)
-	@if [ -z $(findstring $(HAVE_FORMAT),1) ] && [ -z "$(HAVE_FMTLIB)"]; then \
+	@if [ -z "$(findstring $(HAVE_FORMAT),1)" ] && [ -z "$(HAVE_FMTLIB)" ]; then \
 	  echo "==> Updating fmt submodule"; \
-		[ -z "$(shell git config --global safe.directory)" ] && git config --global --add safe.directory '*' || true; \
-		git submodule update --init --recursive; \
+	  git -C $(BASEDIR) -c safe.directory='*' submodule update --init --recursive; \
 	fi
 	$(COMPILE_CPP) $(OUTPUT_OPTION) $<

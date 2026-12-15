@@ -5,7 +5,10 @@ ifeq ($(REBAR),)
 	$(error ERROR: rebar3 not found in PATH)
 endif
 
-.PHONY: help all compile clean distclean info test run check docs publish cut bump-version retire-version show-versions
+.PHONY: help all compile clean distclean info test run check docs publish cut \
+        bump-version retire-version show-versions
+
+all: compile
 
 help:
 	@echo "egit - Erlang NIF bindings for libgit2"
@@ -32,8 +35,6 @@ help:
 	@echo "  make test        Run all unit tests"
 	@echo "  make compile     Build the NIF library"
 	@echo "  make help        Show this help message"
-
-all: compile
 
 compile clean:
 	@$(REBAR) $@
