@@ -52,7 +52,7 @@ git:reflog(Repo, "main")
          remote_delete/2, remote_set_url/3, remote_set_url/4]).
 -export([tag_create/2, tag_create/3, tag_create/4, tag_delete/2]).
 -export([list_tags/1, list_tags/2]).
--export([status/1, status/2, reset/2]).
+-export([status/1, status/2, reset/2, reset/3]).
 -export([blame/2, blame/3, describe/2, describe/3]).
 -export([cherry_pick/2, reflog/2, remove/2, move/3]).
 -export([diff/3, diff/4, merge/2, revert/2]).
@@ -207,7 +207,28 @@ on_load() ->
       Dir ->
         filename:join(Dir, ?LIBNAME)
   end,
-  erlang:load_nif(SoName, []).
+  case erlang:load_nif(SoName, []) of
+    ok ->
+      ok;
+    {error, {load_failed, _}} = Error ->
+      %% No NIF library here (e.g. only the BEAM files were built): keep the
+      %% module loadable, calls raise `not_loaded'. A library that is there
+      %% but does not load (a missing shared dependency, an ABI mismatch)
+      %% still fails the load, with its reason.
+      case filelib:is_file(SoName ++ lib_ext()) of
+        true  -> Error;
+        false -> ok
+      end;
+    {error, _} = Error ->
+      Error
+  end.
+
+%% The file name extension erlang:load_nif/2 adds.
+lib_ext() ->
+  case os:type() of
+    {win32, _} -> ".dll";
+    _          -> ".so"
+  end.
 
 -doc """
 Init a repository.
@@ -454,6 +475,11 @@ add(Repo, PathSpecs, Opts) when is_list(PathSpecs)->
 Commit staged changes to the repository.
 Returns {ok, OID} where OID is the new commit hash, or
 {ok, nil} if there are no staged changes.
+
+During a cherry-pick (`cherry_pick/2`), the commit ends it, as `git commit`
+does. With nothing staged, for example when the picked changes are already
+there, it still ends the cherry-pick, and returns {ok, nil}: the
+cherry-pick's message is dropped, and no commit is made.
 """.
 -spec commit(repository(), binary()|string()) ->
         {ok, OID::binary()|nil} | {error, binary()|atom()}.
@@ -829,6 +855,11 @@ describe(Repo, Rev, Opts) when is_reference(Repo), is_list(Opts) ->
 Apply a single commit to current branch.
 Returns ok on success, {conflict, Conflicts} on merge conflict,
 or {error, Reason} on failure.
+
+Conflicts are the paths left unmerged in the index, one per file. A commit
+(`commit/2`) once they are resolved ends the cherry-pick. As with git, a
+cherry-pick is refused with `{error, Reason}` while the index already has
+unmerged entries, from an unfinished merge or cherry-pick.
 """.
 -spec cherry_pick(repository(), string()|binary()) -> ok | {conflict, [binary()]} | {error, term()}.
 cherry_pick(Repo, CommitOID) when is_reference(Repo) ->
@@ -1158,6 +1189,144 @@ status_loop(R, N) ->
     #{}             -> status_loop(R, N+1);
     {error, closed} -> {closed, N}
   end.
+
+%% The index is cached with the repository: a change git itself made to it
+%% on disk is kept by add/2, remove/2 and commit/2.
+index_changed_on_disk_test() ->
+  Dir = "/tmp/egit_index_repo",
+  R   = local_repo(Dir),
+  ok  = file:write_file(Dir ++ "/b.txt", "b\n"),
+  sh(Dir, "git add b.txt"),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "b, added by git")),
+  ?assertEqual(["a.txt", "b.txt"], head_files(Dir)),
+  ok  = file:write_file(Dir ++ "/c.txt", "c\n"),
+  sh(Dir, "git add c.txt"),
+  ?assertMatch({ok, <<_/binary>>}, commit_file(R, Dir, "d.txt", "d\n", "d")),
+  ?assertEqual(["a.txt", "b.txt", "c.txt", "d.txt"], head_files(Dir)),
+  ok  = file:write_file(Dir ++ "/e.txt", "e\n"),
+  sh(Dir, "git add e.txt"),
+  ?assertEqual(ok, git:remove(R, "a.txt")),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "a removed")),
+  ?assertEqual(["b.txt", "c.txt", "d.txt", "e.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A conflicting cherry-pick returns its conflicts, one path per file, and
+%% the commit that resolves it ends the cherry-pick, so that another one can
+%% follow.
+cherry_pick_conflict_test() ->
+  Dir    = "/tmp/egit_pick_repo",
+  R      = local_repo(Dir),
+  Branch = string:trim(sh(Dir, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:branch_create(R, "other", [])),
+  ?assertEqual(ok, git:checkout(R, "other")),
+  {ok, Pick1} = commit_file(R, Dir, "a.txt", "other\n", "a on other"),
+  {ok, Pick2} = commit_file(R, Dir, "b.txt", "b\n", "b on other"),
+  ?assertEqual(ok, git:checkout(R, Branch)),
+  {ok, _} = commit_file(R, Dir, "a.txt", "main\n", "a on main"),
+  ?assertEqual({conflict, [<<"a.txt">>]}, git:cherry_pick(R, Pick1)),
+  %% add/2 skips a conflicted file: resolved with git itself.
+  ok = file:write_file(Dir ++ "/a.txt", "both\n"),
+  sh(Dir, "git add a.txt"),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "a picked")),
+  ?assertEqual("", sh(Dir, "git status --porcelain")),
+  ?assertEqual(ok, git:cherry_pick(R, Pick2)),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "b picked")),
+  ?assertEqual(["a.txt", "b.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% As git does, a cherry-pick is refused while the index has unmerged
+%% entries, here those of a merge left unfinished, and the merge's state is
+%% left as it was.
+cherry_pick_over_conflicts_test() ->
+  Dir    = "/tmp/egit_pick_unmerged_repo",
+  R      = local_repo(Dir),
+  Branch = string:trim(sh(Dir, "git symbolic-ref --short HEAD")),
+  ?assertEqual(ok, git:branch_create(R, "other", [])),
+  ?assertEqual(ok, git:branch_create(R, "pick", [])),
+  ?assertEqual(ok, git:checkout(R, "other")),
+  {ok, _}    = commit_file(R, Dir, "a.txt", "other\n", "a on other"),
+  ?assertEqual(ok, git:checkout(R, "pick")),
+  {ok, Pick} = commit_file(R, Dir, "c.txt", "c\n", "c on pick"),
+  ?assertEqual(ok, git:checkout(R, Branch)),
+  {ok, _}    = commit_file(R, Dir, "a.txt", "main\n", "a on main"),
+  sh(Dir, "git merge other"),
+  ?assertEqual("UU a.txt\n", sh(Dir, "git status --porcelain")),
+  {ok, MergeMsg} = file:read_file(Dir ++ "/.git/MERGE_MSG"),
+  ?assertMatch({error, _}, git:cherry_pick(R, Pick)),
+  ?assertEqual("UU a.txt\n", sh(Dir, "git status --porcelain")),
+  %% The merge's state is left as it was.
+  ?assertEqual({ok, MergeMsg}, file:read_file(Dir ++ "/.git/MERGE_MSG")),
+  sh(Dir, "git merge --abort"),
+  ?assertEqual(ok, git:cherry_pick(R, Pick)),
+  ?assertMatch({ok, <<_/binary>>}, git:commit(R, "c picked")),
+  ?assertEqual(["a.txt", "c.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+reset_to_ref_test() ->
+  Dir       = "/tmp/egit_reset_repo",
+  R         = local_repo(Dir),
+  {ok, Old} = git:rev_parse(R, "HEAD"),
+  {ok, _}   = commit_file(R, Dir, "b.txt", "b\n", "b"),
+  ?assertEqual(ok, git:reset(R, hard, Old)),
+  ?assertEqual({ok, Old}, git:rev_parse(R, "HEAD")),
+  ?assertEqual(["a.txt"], head_files(Dir)),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% Without its NIF library, the module still loads, and calls raise
+%% not_loaded. Run in a peer node, with only git.beam on its path.
+load_without_library_test() ->
+  {Peer, Dir} = peer_with_library("/tmp/egit_no_nif", none),
+  ?assertEqual({module, git}, peer:call(Peer, code, ensure_loaded, [git])),
+  ?assertError({not_loaded, _}, peer:call(Peer, git, open, ["/tmp"])),
+  stop_peer(Peer, Dir).
+
+%% A library that is there but does not load fails the module's load.
+load_broken_library_test() ->
+  {Peer, Dir} = peer_with_library("/tmp/egit_bad_nif", <<"not a library">>),
+  ?assertEqual({error, on_load_failure},
+               peer:call(Peer, code, ensure_loaded, [git])),
+  stop_peer(Peer, Dir).
+
+%% A peer node with Dir/ebin/git.beam on its path, and Dir/priv/git.so
+%% holding Library, or no library for none.
+peer_with_library(Dir, Library) ->
+  file:del_dir_r(Dir),
+  ok = filelib:ensure_dir(Dir ++ "/ebin/"),
+  {ok, _} = file:copy(code:which(?MODULE), Dir ++ "/ebin/git.beam"),
+  case Library of
+    none -> ok;
+    _    -> ok = filelib:ensure_dir(Dir ++ "/priv/"),
+            ok = file:write_file(Dir ++ "/priv/git" ++ lib_ext(), Library)
+  end,
+  Opts = #{connection => standard_io, args => ["-pa", Dir ++ "/ebin"]},
+  case peer:start(Opts) of
+    {ok, Peer}    -> {Peer, Dir};
+    {ok, Peer, _} -> {Peer, Dir}
+  end.
+
+stop_peer(Peer, Dir) ->
+  ok = peer:stop(Peer),
+  ?assertEqual(ok, file:del_dir_r(Dir)).
+
+%% A repository with a.txt committed, and a committer.
+local_repo(Dir) ->
+  file:del_dir_r(Dir),
+  R  = git:init(Dir),
+  ok = git:config_set(R, "user.name",  "egit"),
+  ok = git:config_set(R, "user.email", "egit@example.com"),
+  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
+  R.
+
+commit_file(R, Dir, File, Data, Message) ->
+  ok = file:write_file(filename:join(Dir, File), Data),
+  git:add(R, File),
+  git:commit(R, Message).
+
+sh(Dir, Cmd) ->
+  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
+
+head_files(Dir) ->
+  string:tokens(sh(Dir, "git ls-tree --name-only HEAD"), "\n").
 
 clone_test_() ->
   %% Network-bound (clones from GitHub over whatever transport local git
