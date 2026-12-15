@@ -47,6 +47,7 @@ namespace std { using namespace fmt; }
 #include "git_rebase.hpp"
 #include "git_stash.hpp"
 #include "git_credentials.hpp"
+#include "git_network.hpp"
 
 static ERL_NIF_TERM to_monitored_resource(ErlNifEnv* env, git_repository* p)
 {
@@ -185,11 +186,15 @@ static ERL_NIF_TERM clone_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   git_repository* p{};
   git_clone_options clone_opts = GIT_CLONE_OPTIONS_INIT;
 
-  // Parse credentials from options if provided
-  ERL_NIF_TERM credentials = 0;
+  // Parse credentials and headers from options if provided
+  ERL_NIF_TERM     credentials = 0;
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_FETCH);
   if (argc == 3) {
     credentials = extract_credentials_from_options(env, argv[2]);
     if (credentials && !parse_credentials_param(env, credentials)) [[unlikely]]
+      return enif_make_badarg(env);
+    if (!parse_headers(env, argv[2], headers) || !progress.parse(env, argv[2])) [[unlikely]]
       return enif_make_badarg(env);
   }
 
@@ -199,8 +204,13 @@ static ERL_NIF_TERM clone_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   // for public https:// URLs too: local git config can rewrite them to an
   // SSH URL via `url.insteadOf`, which then requires *some* callback.
   set_clone_credentials_callback(env, &clone_opts, credentials);
+  headers.apply(clone_opts.fetch_opts);
+  progress.install_fetch(clone_opts.fetch_opts.callbacks);
 
-  if (git_clone(&p, surl.c_str(), spath.c_str(), &clone_opts) < 0) [[unlikely]]
+  int rc = git_clone(&p, surl.c_str(), spath.c_str(), &clone_opts);
+  progress.flush();
+
+  if (rc < 0) [[unlikely]]
     return raise_git_exception(env, "Failed to clone git repo " + surl);
 
   #ifdef NIF_DEBUG
@@ -269,6 +279,40 @@ static ERL_NIF_TERM open_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   return to_monitored_resource(env, p);
 }
 
+// Set the CA certificates used to verify HTTPS remotes: a bundle file, a
+// directory of certificates, or both; `nil` for the one not given. Process-wide
+// (git_libgit2_opts): added to the default store on OpenSSL, replacing it on
+// mbedTLS. Meant to be called once at startup: nothing orders it against
+// transfers running on other (dirty) schedulers, which read the same global
+// state.
+static ERL_NIF_TERM set_ssl_cert_locations_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+  assert(argc == 2);
+
+  std::string loc[2];
+  bool        set[2]{};
+
+  for (int i = 0; i < 2; ++i) {
+    ErlNifBinary bin;
+    if (enif_is_identical(argv[i], ATOM_NIL))
+      continue;
+    if (!enif_inspect_binary(env, argv[i], &bin)) [[unlikely]]
+      return enif_make_badarg(env);
+    loc[i] = bin_to_str(bin);
+    set[i] = true;
+  }
+
+  if (!set[0] && !set[1]) [[unlikely]]
+    return enif_make_badarg(env);
+
+  if (git_libgit2_opts(GIT_OPT_SET_SSL_CERT_LOCATIONS,
+                       set[0] ? loc[0].c_str() : nullptr,
+                       set[1] ? loc[1].c_str() : nullptr) < 0) [[unlikely]]
+    return raise_git_exception(env, "Failed to set SSL certificate locations");
+
+  return ATOM_OK;
+}
+
 static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
   RepoRef repo(env, argv[0]);
@@ -286,6 +330,7 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
 
   std::string remote_name("origin");
   ERL_NIF_TERM credentials = 0;
+  ERL_NIF_TERM options     = 0;
 
   // Parse optional remote name and/or options, in the shapes the Erlang
   // wrappers may pass:
@@ -297,6 +342,7 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
     if (enif_is_map(env, argv[2])) {
       if (argc > 3) [[unlikely]]
         return enif_make_badarg(env);
+      options     = argv[2];
       credentials = extract_credentials_from_options(env, argv[2]);
     } else {
       ErlNifBinary bin;
@@ -307,12 +353,18 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
       if (argc > 3) {
         if (!enif_is_map(env, argv[3])) [[unlikely]]
           return enif_make_badarg(env);
+        options     = argv[3];
         credentials = extract_credentials_from_options(env, argv[3]);
       }
     }
   }
 
   if (credentials && !parse_credentials_param(env, credentials)) [[unlikely]]
+    return enif_make_badarg(env);
+
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_FETCH);
+  if (!parse_headers(env, options, headers) || !progress.parse(env, options)) [[unlikely]]
     return enif_make_badarg(env);
 
   SmartPtr<git_remote> remote(git_remote_free);
@@ -325,11 +377,16 @@ static ERL_NIF_TERM fetch_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[
   // refusing outright when no explicit credentials are supplied.
   git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
   set_fetch_credentials_callback(env, &fetch_opts, credentials);
+  headers.apply(fetch_opts);
+  progress.install_fetch(fetch_opts.callbacks);
 
-  if (git_remote_fetch(remote,
-                       NULL,              // refspecs, NULL to use the configured ones
-                       &fetch_opts,       // options
-                       fetch_or_pull) < 0) // reflog message
+  int rc = git_remote_fetch(remote,
+                            NULL,           // refspecs, NULL to use the configured ones
+                            &fetch_opts,    // options
+                            fetch_or_pull); // reflog message
+  progress.flush();
+
+  if (rc < 0)
     return make_git_error(env, "Failed to fetch from " + remote_name);
 
   return ATOM_OK;
@@ -432,10 +489,14 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
     ref_specs.push_back(str);
   }
 
-  // Parse credentials from options if provided
-  ERL_NIF_TERM credentials = 0;
+  // Parse credentials and headers from options if provided
+  ERL_NIF_TERM     credentials = 0;
+  CustomHeaders    headers;
+  TransferProgress progress(ATOM_PUSH);
   if (argc == 4) {
     credentials = extract_credentials_from_options(env, argv[3]);
+    if (!parse_headers(env, argv[3], headers) || !progress.parse(env, argv[3])) [[unlikely]]
+      return enif_make_badarg(env);
   }
 
   if (credentials && !parse_credentials_param(env, credentials)) [[unlikely]]
@@ -462,9 +523,13 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   // push falls back to ssh-agent/default credentials instead of refusing
   // outright when no explicit credentials are supplied.
   set_push_credentials_callback(env, &push_opts, credentials);
+  headers.apply(push_opts);
+  progress.install_push(push_opts.callbacks);
 
-  return git_remote_push(remote, &refspecs, &push_opts) == GIT_OK
-       ? ATOM_OK : make_git_error(env, "Error pushing to " + sremote);
+  int rc = git_remote_push(remote, &refspecs, &push_opts);
+  progress.flush();
+
+  return rc == GIT_OK ? ATOM_OK : make_git_error(env, "Error pushing to " + sremote);
 }
 
 static ERL_NIF_TERM rev_parse_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
@@ -1070,6 +1135,9 @@ static ErlNifFunc git_funcs[] =
   {"stash_apply_nif",   2, stash_apply_nif,   ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"stash_pop_nif",     2, stash_pop_nif,     ERL_NIF_DIRTY_JOB_IO_BOUND},
   {"stash_drop_nif",    2, stash_drop_nif,    ERL_NIF_DIRTY_JOB_IO_BOUND},
+
+  // TLS settings - parses the certificates found at the given locations
+  {"set_ssl_cert_locations_nif", 2, set_ssl_cert_locations_nif, ERL_NIF_DIRTY_JOB_IO_BOUND},
 };
 
 static void unload(ErlNifEnv* env, void* priv_data) {

@@ -27,6 +27,7 @@ Documentation: https://hexdocs.pm/egit
 - Pull from remote
 - Push to remote
 - List/add/delete/rename/set-url on remotes
+- Extra HTTP headers and transfer progress on clone, fetch, pull and push
 
 ### Branch Management
 - List branches (local/remote/all with filters)
@@ -55,6 +56,7 @@ Documentation: https://hexdocs.pm/egit
 
 ### Configuration
 - Get/set configuration at various levels (system/global/local/app/default)
+- Set the CA certificates used to verify HTTPS remotes
 
 ### Tagging
 - List/create/delete tags
@@ -82,7 +84,7 @@ Documentation: https://hexdocs.pm/egit
 | Commit | commit, lookup, rev-parse, rev-list, cherry-pick |
 | Analysis | blame, describe, reflog, diff |
 | Tag | create, delete, list |
-| Configuration | get, set |
+| Configuration | get, set, set_ssl_cert_locations |
 | Advanced | merge, revert, rebase, stash |
 | **Total** | |
 
@@ -379,6 +381,35 @@ Repo = git:clone(
 ).
 ```
 
+#### Extra HTTP Headers (Bearer Token)
+
+For a server that authenticates with a token in a header rather than with
+credentials, pass the headers with `headers`, on `clone/3`, `fetch/3`,
+`pull/3` and `push/4`. Each is a binary, `<<"Name: value">>`; they go on
+every HTTP request of the operation. A header holding a CR, LF or NUL byte is
+a badarg, so a value taken from elsewhere cannot add headers of its own.
+libgit2 refuses a malformed header, and one it sets itself (`Host`,
+`User-Agent`, `Content-Type`...).
+
+libgit2 sends the headers on every request, whichever host a redirect leads
+to, and by default follows a redirect to another host on the first request.
+So that a token in a header never reaches another host, a clone, fetch, pull
+or push given `headers` fails on a redirect to another host name ("cannot
+redirect from ...") instead of following it. A redirect on the same host is
+followed; libgit2 compares host names only, so another port counts as the
+same host.
+
+```erlang
+Opts = #{headers => [<<"Authorization: Bearer ", Token/binary>>]},
+
+Repo = git:clone(<<"https://git.example.com/repo">>, <<"/tmp/repo">>, Opts).
+git:fetch(Repo, <<"origin">>, Opts).
+git:push(Repo, <<"origin">>, [<<"refs/heads/main">>], Opts).
+```
+
+`headers` and `credentials` can be given together: libgit2 only asks for
+credentials when the server answers 401.
+
 #### Proplist Format
 
 Credentials can also be specified as a proplist instead of a map:
@@ -392,6 +423,49 @@ Creds = [
 ],
 
 Repo = git:clone(Url, Path, #{credentials => Creds}).
+```
+
+#### Transfer Progress
+
+To show how far a transfer is, pass `progress => {Pid, Ref}` on `clone/3`,
+`fetch/3`, `pull/3` and `push/4`. While the operation runs, `Pid` (any local
+process) receives
+
+```erlang
+{egit_progress, Ref, fetch | push, #{done => N, total => N, bytes => N}}
+```
+
+`Ref` is any term the caller picks to tell its operations apart, typically
+`make_ref()`. Clone, fetch and pull report `fetch`: `done` is the objects
+received out of `total`. Push reports `push`: the objects sent. `bytes` is
+what went over the wire so far. Messages are sent at most about every 100 ms,
+plus the first one and the one where `done == total`, and the last one is
+always sent before the call returns. Without the option nothing is sent.
+Badarg if `progress` is not a `{Pid, Ref}` tuple with a local pid.
+
+```erlang
+Ref = make_ref(),
+Repo = git:clone(Url, Path, #{progress => {self(), Ref}}).
+%% meanwhile, in the mailbox: {egit_progress, Ref, fetch, #{done := 467, total := 5667, ...}}
+```
+
+Local work around the transfer (checking out after a clone, resolving
+deltas) is not reported.
+
+#### CA Certificates
+
+HTTPS remotes are verified against the CA certificates libgit2 was built to
+use. Where those are elsewhere, `set_ssl_cert_locations/2` points it at a
+bundle file, a directory of certificates, or both (`nil` for the one not
+given). The setting is process-wide, for every repository. With libgit2
+built on OpenSSL the certificates are added to its default store; on mbedTLS
+they replace it.
+
+Call it once at startup, before any transfer: it is not synchronised with
+clones, fetches or pushes already running in other processes.
+
+```erlang
+ok = git:set_ssl_cert_locations("/etc/ssl/certs/ca-certificates.crt", nil).
 ```
 
 #### Default Authentication

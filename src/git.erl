@@ -45,6 +45,7 @@ git:reflog(Repo, "main")
 -export([add_all/1, add/2, add/3, commit/2,
          rev_parse/2, rev_parse/3, rev_list/3]).
 -export([config_get/2, config_set/3]).
+-export([set_ssl_cert_locations/2]).
 -export([branch_create/2, branch_create/3]).
 -export([branch_rename/3, branch_rename/4,  branch_delete/2]).
 -export([list_branches/1, list_branches/2,  list_index/1, list_index/2]).
@@ -265,6 +266,19 @@ Clone a remote repository to the local path with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see credentials types below)
+- `headers` - Extra HTTP headers, a list of binaries `<<"Name: value">>`,
+  e.g. `[<<"Authorization: Bearer ", Token/binary>>]`. libgit2 refuses a
+  malformed header, and one it sets itself (`Host`, `User-Agent`,
+  `Content-Type`...). Badarg if not a list of non-empty binaries, or if a
+  header holds a CR, LF or NUL byte. With headers, a redirect to another host
+  name fails the operation instead of being followed, so they never reach
+  it; a redirect on the same host (another port included) is followed.
+- `progress` - `{Pid, Ref}`: while the transfer runs, `Pid` (a local
+  process) receives `{egit_progress, Ref, fetch | push, #{done => N,
+  total => N, bytes => N}}`, at most about every 100 ms and always the last
+  one before the call returns. `Ref` is any term, chosen by the caller.
+  Clone, fetch and pull report `fetch` (objects received), push `push`
+  (objects sent). Badarg if not a tuple of a local pid and a term.
 
 ### Credentials Format
 
@@ -322,6 +336,8 @@ Fetch from given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec fetch(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 fetch(Repo, Remote, Options) -> fetch_nif(Repo, fetch, to_bin(Remote), Options).
@@ -344,6 +360,8 @@ Pull from given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec pull(repository(), binary()|string(), Options :: map()) -> ok | {error, binary()}.
 pull(Repo, Remote, Options) -> fetch_nif(Repo, pull, to_bin(Remote), Options).
@@ -373,6 +391,8 @@ Push refs to given remote with options.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
+- `headers` - Extra HTTP headers (see `clone/3`)
+- `progress` - Transfer progress messages (see `clone/3`)
 """.
 -spec push(repository(), binary()|string(), [binary()|string()], Options :: map()) ->
         ok | {error, binary()}.
@@ -612,6 +632,29 @@ ok
         ok | {error, binary()|atom()}.
 config_set(Src, Key, Val) ->
   config_set_nif(Src, to_bin(Key), to_bin(Val)).
+
+-doc """
+Set the CA certificates used to verify HTTPS remotes, for the whole runtime.
+
+`File` is a bundle of PEM certificates and `Path` a directory holding one
+certificate per file; pass `nil` for the one not used. With libgit2 built on
+OpenSSL they are added to the default store; on mbedTLS they replace it, and
+a failed call leaves no CA certificates at all.
+
+Call it once, at startup, before any clone, fetch, pull or push. The setting
+is libgit2's global state, shared by every process, and nothing orders it
+against transfers running at the same time in other processes: one running
+while it changes may use the old store, the new one, or (on mbedTLS) none.
+
+On Android 14+ the up-to-date system store is the APEX one:
+```
+1> git:set_ssl_cert_locations(nil, "/apex/com.android.conscrypt/cacerts").
+ok
+```
+""".
+-spec set_ssl_cert_locations(binary()|string()|nil, binary()|string()|nil) -> ok.
+set_ssl_cert_locations(File, Path) ->
+  set_ssl_cert_locations_nif(nil_or_bin(File), nil_or_bin(Path)).
 
 -doc """
 Create a branch
@@ -997,6 +1040,9 @@ stash_drop(Repo, Index) when is_reference(Repo), is_integer(Index) ->
 to_bin(B) when is_binary(B) -> B;
 to_bin(B) when is_list(B)   -> list_to_binary(B).
 
+nil_or_bin(nil) -> nil;
+nil_or_bin(B)   -> to_bin(B).
+
 init_nif(Path, Opts) when is_binary(Path), is_list(Opts) ->
   ?NOT_LOADED_ERROR.
 
@@ -1007,6 +1053,9 @@ clone_nif(URL, Path, Opts) when is_binary(URL), is_binary(Path), is_map(Opts) ->
   ?NOT_LOADED_ERROR.
 
 open_nif(Path) when is_binary(Path) ->
+  ?NOT_LOADED_ERROR.
+
+set_ssl_cert_locations_nif(_File, _Path) ->
   ?NOT_LOADED_ERROR.
 
 fetch_nif(Repo, _Op) when is_reference(Repo) ->
@@ -2128,8 +2177,225 @@ backward_compat_push_test_() ->
     }
   ].
 
+%% Extra HTTP headers and transfer progress, against a local smart HTTP
+%% server (test/git_http_server.erl): a bare repository with a commit on main.
+-define(HEADERS, [<<"Authorization: Bearer t0ken">>, <<"X-Client: eunit">>]).
+
+http_headers_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("headers"),
+    try
+      Opts  = #{headers => ?HEADERS},
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone, Opts),
+      CloneReqs = http_requests(),
+      ok    = git:fetch(R, <<"origin">>, Opts),
+      FetchReqs = http_requests(),
+      {ok, _} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      ok    = git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      PushReqs = http_requests(),
+      ?assertNotEqual([], CloneReqs),
+      ?assertNotEqual([], FetchReqs),
+      ?assertNotEqual([], PushReqs),
+      [?assertMatch(#{<<"authorization">> := <<"Bearer t0ken">>,
+                      <<"x-client">>      := <<"eunit">>}, H)
+       || H <- CloneReqs ++ FetchReqs ++ PushReqs],
+      ?assertEqual(sh(Clone, "git rev-parse HEAD"),
+                   sh(Dir, "git -C srv/origin.git rev-parse topic")),
+
+      %% Without the option, none is sent.
+      git:clone(Url, filename:join(Dir, "plain")),
+      [?assertNot(maps:is_key(<<"authorization">>, H)) || H <- http_requests()]
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+http_header_refused_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("header_refused"),
+    try
+      %% libgit2 sets Host itself.
+      Clone = filename:join(Dir, "clone"),
+      try git:clone(Url, Clone, #{headers => [<<"Host: elsewhere">>]}) of
+        _ -> ?assert(false)
+      catch error:Msg ->
+        ?assertNotEqual(nomatch, binary:match(Msg, <<"Host">>))
+      end
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+%% A redirect to another host name: libgit2 sends the custom headers on
+%% every request, so with `headers' egit follows no redirect off the host.
+%% `localhost' and `127.0.0.1' are different hosts to libgit2; the port does
+%% not count.
+http_headers_redirect_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("headers_redirect"),
+    Target = integer_to_list(maps:get(port, uri_string:parse(Url))),
+    {Off,  OffServer}  = git_http_server:start(Dir, #{redirect => "http://localhost:" ++ Target}),
+    {Same, SameServer} = git_http_server:start(Dir, #{redirect => "http://127.0.0.1:" ++ Target}),
+    OffUrl  = "http://127.0.0.1:" ++ integer_to_list(Off)  ++ "/origin.git",
+    SameUrl = "http://127.0.0.1:" ++ integer_to_list(Same) ++ "/origin.git",
+    Opts = #{headers => ?HEADERS},
+    try
+      %% Without headers, the redirect to the other host is followed.
+      R = git:clone(OffUrl, filename:join(Dir, "plain")),
+      ?assertNotEqual([], redirects()),
+      ?assertNotEqual([], http_requests()),
+
+      %% With headers, it is refused before the other host is reached:
+      %% clone, fetch and push alike.
+      try git:clone(OffUrl, filename:join(Dir, "headers"), Opts) of
+        _ -> ?assert(false)
+      catch error:Msg ->
+        ?assertNotEqual(nomatch, binary:match(Msg, <<"cannot redirect">>))
+      end,
+      {error, FetchMsg} = git:fetch(R, <<"origin">>, Opts),
+      ?assertNotEqual(nomatch, binary:match(FetchMsg, <<"cannot redirect">>)),
+      {ok, _} = commit_file(R, filename:join(Dir, "plain"), "b.txt", "b\n", "b"),
+      {error, PushMsg} =
+        git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      ?assertNotEqual(nomatch, binary:match(PushMsg, <<"cannot redirect">>)),
+      ?assertNotEqual([], redirects()),
+      ?assertEqual([], http_requests()),
+
+      %% A redirect on the same host is still followed, headers and all.
+      git:clone(SameUrl, filename:join(Dir, "same"), Opts),
+      ?assertNotEqual([], redirects()),
+      Reqs = http_requests(),
+      ?assertNotEqual([], Reqs),
+      [?assertMatch(#{<<"authorization">> := <<"Bearer t0ken">>}, H) || H <- Reqs]
+    after
+      [git_http_server:stop(S) || S <- [Server, OffServer, SameServer]]
+    end
+  end}.
+
+http_progress_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("progress"),
+    try
+      Ref   = make_ref(),
+      Opts  = #{progress => {self(), Ref}},
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone, Opts),
+      %% Sent from the calling process's NIF: all in before the call returns.
+      assert_complete(progress(Ref), fetch),
+
+      %% Without the option, nothing is sent.
+      Other = git:clone(Url, filename:join(Dir, "other")),
+      ?assertEqual([], progress(Ref)),
+
+      {ok, _} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      ok = git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/topic">>], Opts),
+      assert_complete(progress(Ref), push),
+
+      ok = git:fetch(Other, <<"origin">>, Opts),
+      assert_complete(progress(Ref), fetch)
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+network_options_badarg_test_() ->
+  Url  = "http://127.0.0.1:1/none.git",
+  Path = "/tmp/egit_badarg",
+  %% A pid of another node.
+  Remote = binary_to_term(<<131, 88, 118, 10:16, "other@host", 1:32, 0:32, 1:32>>),
+  [?_assertError(badarg, git:clone(Url, Path, #{progress => P}))
+   || P <- [self(), {me, make_ref()}, {self()}, [self(), make_ref()], {Remote, make_ref()}]] ++
+  [?_assertError(badarg, git:clone(Url, Path, #{headers => H}))
+   || H <- [<<"Authorization: Bearer t">>, ["X: y"], [<<>>], [x]]] ++
+  %% No CR, LF or NUL: they would add headers or end the header block.
+  [?_assertError(badarg, git:clone(Url, Path, #{headers => [<<"X-A: a">>, H]}))
+   || H <- [<<"X-B: b\r\nX-C: c">>, <<"X-B: b\nX-C: c">>, <<"X-B: b\rc">>,
+            <<"X-B: b", 0, "c">>, <<"X-B: b\r\n\r\n">>]].
+
+%% The CA store is libgit2's global state, and a failed call on mbedTLS
+%% leaves it empty: the calls run in a node of their own, so whatever they
+%% leave behind ends with it and later tests see the store untouched.
+set_ssl_cert_locations_test_() ->
+  {timeout, 60, fun() ->
+    Ebin = filename:dirname(filename:absname(code:which(?MODULE))),
+    Peer = element(2, peer:start_link(#{connection => standard_io, args => ["-pa", Ebin]})),
+    Set  = fun(File, Path) ->
+             peer:call(Peer, erlang, apply,
+                       [fun() ->
+                          try git:set_ssl_cert_locations(File, Path)
+                          catch Class:Reason -> {Class, Reason}
+                          end
+                        end, []])
+           end,
+    try
+      ?assertEqual({error, badarg}, Set(nil, nil)),
+      ?assertMatch({error, _}, Set("/nonexistent/ca.pem", nil)),
+      [?assertEqual(ok, Set(nil, "/etc/ssl/certs")) || filelib:is_dir("/etc/ssl/certs")],
+      Bundle = "/etc/ssl/certs/ca-certificates.crt",
+      [?assertEqual(ok, Set(Bundle, nil)) || filelib:is_regular(Bundle)]
+    after
+      peer:stop(Peer)
+    end
+  end}.
+
+%% Serves a fresh bare repository, `/origin.git', with a commit on main.
+http_repo(Name) ->
+  Dir  = "/tmp/egit_http/" ++ Name,
+  Root = filename:join(Dir, "srv"),
+  file:del_dir_r(Dir),
+  ok   = filelib:ensure_path(Root),
+  sh(Root, "git init -q --bare origin.git && git -C origin.git symbolic-ref HEAD refs/heads/main"
+           " && git -C origin.git config http.receivepack true"),
+  local_repo(filename:join(Dir, "seed")),
+  sh(filename:join(Dir, "seed"), "git push -q ../srv/origin.git HEAD:refs/heads/main"),
+  {Port, Server} = git_http_server:start(Root),
+  {Dir, "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/origin.git", Server}.
+
+%% The headers of every request received so far.
+http_requests() ->
+  receive {git_http, _Method, _Path, Headers} -> [Headers | http_requests()]
+  after 0 -> []
+  end.
+
+%% The headers of every request a redirecting server received so far.
+redirects() ->
+  receive {git_http_redirect, _Method, _Path, Headers} -> [Headers | redirects()]
+  after 0 -> []
+  end.
+
+%% The progress messages for `Ref' received so far, in order.
+progress(Ref) ->
+  receive {egit_progress, Ref, Op, Counts} -> [{Op, Counts} | progress(Ref)]
+  after 0 -> []
+  end.
+
+assert_complete(Msgs, Op) ->
+  ?assertNotEqual([], Msgs),
+  [?assertMatch({Op, #{done := _, total := _, bytes := _}}, M) || M <- Msgs],
+  ?assert(lists:any(fun({_, #{total := T}}) -> T > 0 end, Msgs)),
+  {_, #{done := Done, total := Total}} = lists:last(Msgs),
+  ?assertEqual(Total, Done).
+
+local_repo(Dir) ->
+  file:del_dir_r(Dir),
+  R  = git:init(Dir),
+  ok = git:config_set(R, "user.name",  "egit"),
+  ok = git:config_set(R, "user.email", "egit@example.com"),
+  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
+  R.
+
+commit_file(R, Dir, File, Data, Message) ->
+  ok = file:write_file(filename:join(Dir, File), Data),
+  git:add(R, File),
+  git:commit(R, Message).
+
+sh(Dir, Cmd) ->
+  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
+
 last_test() ->
   %% Delete the directory if test cases succeeded
+  file:del_dir_r("/tmp/egit_http"),
   file:del_dir_r("/tmp/egit").
 
 has_branch(R, Name) ->
