@@ -6,7 +6,6 @@
 -behaviour(git_network).
 -export([available/0, await/0]).
 
--define(DIR, "/tmp/egit_repo_tests").
 %% Nothing listens on port 1: "failed to connect".
 -define(UNREACHABLE, "http://127.0.0.1:1/none.git").
 
@@ -34,8 +33,8 @@ tests() ->
    {close_on_hold,               fun close_on_hold/0}].
 
 setup() ->
-  file:del_dir_r(?DIR),
-  ok = filelib:ensure_path(?DIR),
+  file:del_dir_r(dir()),
+  ok = filelib:ensure_path(dir()),
   {ok, _} = application:ensure_all_started(egit).
 
 cleanup(_) ->
@@ -43,7 +42,9 @@ cleanup(_) ->
   application:unset_env(egit, network),
   persistent_term:erase({?MODULE, available}),
   persistent_term:erase({?MODULE, test}),
-  file:del_dir_r(?DIR).
+  file:del_dir_r(dir()),
+  %% The run's directory, when git_test has nothing left in it.
+  file:del_dir(filename:dirname(dir())).
 
 %%------------------------------------------------------------------------------
 %% Local operations
@@ -297,7 +298,10 @@ close_on_hold() ->
 %% Helpers
 %%------------------------------------------------------------------------------
 
-path(Name) -> filename:join(?DIR, Name).
+%% In this run's own directory: two runs at once don't share it.
+dir() -> git_test:tmp_path("git_repo").
+
+path(Name) -> filename:join(dir(), Name).
 
 configure(R) ->
   {ok, ok} = git_repo:run(R, config_set, ["user.name", "egit"]),
