@@ -1482,6 +1482,96 @@ http_progress_test_() ->
     end
   end}.
 
+%% A pre-receive hook refuses the whole push. Its output comes back as a
+%% terminal would show it: no text redrawn over with `\r', no empty line.
+http_push_rejected_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("push_rejected"),
+    try
+      Clone = filename:join(Dir, "clone"),
+      Refs  = [<<"refs/heads/main:refs/heads/main">>],
+      R     = git:clone(Url, Clone),
+      Base  = origin_rev(Dir, "main"),
+      {ok, Sha} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      Hook  = hook(Dir, "pre-receive",
+                   "printf 'Checking  50%%\\rChecking 100%%  \\n\\n'\n"
+                   "echo 'pushes are frozen'\n"
+                   "exit 1\n"),
+      Rejected = {error, {rejected, [{<<"refs/heads/main">>, <<"pre-receive hook declined">>}],
+                                    [<<"Checking 100%">>, <<"pushes are frozen">>]}},
+      ?assertEqual(Rejected, git:push(R, <<"origin">>, Refs)),
+      ?assertEqual(Rejected, git:push(R, <<"origin">>, Refs, #{})),
+      ?assertEqual(Base, origin_rev(Dir, "main")),
+
+      %% A hook that accepts the push: ok, whatever it prints.
+      ok = file:write_file(Hook, "#!/bin/sh\necho welcome\n"),
+      ?assertEqual(ok, git:push(R, <<"origin">>, Refs)),
+      ?assertEqual(Sha, origin_rev(Dir, "main"))
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+%% An update hook refuses one ref of two: the other one is updated. The
+%% transfer's progress is still reported.
+http_push_partly_rejected_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("push_partly_rejected"),
+    try
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone),
+      Base  = origin_rev(Dir, "main"),
+      {ok, Sha} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      hook(Dir, "update",
+           "[ \"$1\" = refs/heads/main ] || exit 0\n"
+           "echo 'main is read-only'\n"
+           "exit 1\n"),
+      Ref = make_ref(),
+      {error, {rejected, Rejected, Messages}} =
+        git:push(R, <<"origin">>, [<<"refs/heads/main:refs/heads/main">>,
+                                   <<"refs/heads/main:refs/heads/topic">>],
+                 #{progress => {self(), Ref}}),
+      ?assertEqual([{<<"refs/heads/main">>, <<"hook declined">>}], Rejected),
+      ?assert(lists:member(<<"main is read-only">>, Messages)),
+      ?assertEqual(Base, origin_rev(Dir, "main")),
+      ?assertEqual(Sha,  origin_rev(Dir, "topic")),
+      assert_complete(progress(Ref), push)
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
+%% Without force, libgit2 itself refuses a non-fast-forward and the push is
+%% not made: a binary, as before. With force, the server decides.
+http_push_non_fast_forward_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("push_non_fast_forward"),
+    try
+      Clone  = filename:join(Dir, "clone"),
+      Origin = filename:join(Dir, "srv/origin.git"),
+      R      = git:clone(Url, Clone),
+      {ok, Old} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      ok     = git:push(R, <<"origin">>, [<<"refs/heads/main">>]),
+      sh(Clone, "git reset -q --hard HEAD~1"),
+      {ok, New} = commit_file(R, Clone, "c.txt", "c\n", "c"),
+
+      {error, Msg} = git:push(R, <<"origin">>, [<<"refs/heads/main">>]),
+      ?assert(is_binary(Msg)),
+
+      Force = [<<"+refs/heads/main:refs/heads/main">>],
+      sh(Origin, "git config receive.denyNonFastForwards true"),
+      ?assertMatch({error, {rejected, [{<<"refs/heads/main">>, <<"non-fast-forward">>}], _}},
+                   git:push(R, <<"origin">>, Force)),
+      ?assertEqual(Old, origin_rev(Dir, "main")),
+
+      sh(Origin, "git config receive.denyNonFastForwards false"),
+      ?assertEqual(ok, git:push(R, <<"origin">>, Force)),
+      ?assertEqual(New, origin_rev(Dir, "main"))
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
 network_options_badarg_test_() ->
   Url  = "http://127.0.0.1:1/none.git",
   Path = tmp_path("badarg"),
@@ -1536,6 +1626,19 @@ http_repo(Name) ->
   sh(filename:join(Dir, "seed"), "git push -q ../srv/origin.git HEAD:refs/heads/main"),
   {Port, Server} = git_http_server:start(Root),
   {Dir, "http://127.0.0.1:" ++ integer_to_list(Port) ++ "/origin.git", Server}.
+
+%% Installs a hook of `http_repo/1''s bare repository; returns its path.
+hook(Dir, Name, Script) ->
+  Hook = filename:join([Dir, "srv/origin.git/hooks", Name]),
+  ok   = filelib:ensure_dir(Hook),
+  ok   = file:write_file(Hook, ["#!/bin/sh\n", Script]),
+  ok   = file:change_mode(Hook, 8#755),
+  Hook.
+
+%% The commit of a branch of `http_repo/1''s bare repository.
+origin_rev(Dir, Branch) ->
+  list_to_binary(string:trim(sh(filename:join(Dir, "srv/origin.git"),
+                                "git rev-parse refs/heads/" ++ Branch))).
 
 %% The headers of every request received so far.
 http_requests() ->
