@@ -19,7 +19,7 @@ defmodule Egit.MixProject do
   end
 
   def application do
-    [description: app_src(:description), extra_applications: [:logger]]
+    [mod: app_src(:mod), registered: app_src(:registered)]
   end
 
   defp app_src(key) do
