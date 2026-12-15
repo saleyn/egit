@@ -358,16 +358,39 @@ load_broken_library_test() ->
                peer:call(Peer, code, ensure_loaded, [git])),
   stop_peer(Peer, Dir).
 
-%% A peer node with Dir/ebin/git.beam on its path, and Dir/priv/git.so
-%% holding Library, or no library for none.
+%% A library in native/ is loaded when priv/ has none; priv/ comes first.
+load_native_library_test_() ->
+  {timeout, 30, fun() ->
+    LibDir = filename:dirname(filename:dirname(code:which(git))),
+    {ok, Library} = file:read_file(filename:join([LibDir, "priv", "git"]) ++ lib_ext()),
+    Dir  = tmp_path("native_nif"),
+    Init = fun(Peer) -> peer:call(Peer, git, init, [Dir ++ "/repo"]) end,
+
+    {Peer1, Dir} = peer_with_library(Dir, "native", Library),
+    ?assert(is_reference(Init(Peer1))),
+    stop_peer(Peer1, Dir),
+
+    {Peer2, Dir} = peer_with_library(Dir, "native", <<"not a library">>),
+    ok = filelib:ensure_dir(Dir ++ "/priv/"),
+    ok = file:write_file(Dir ++ "/priv/git" ++ lib_ext(), Library),
+    ?assert(is_reference(Init(Peer2))),
+    stop_peer(Peer2, Dir)
+  end}.
+
+%% A peer node with Dir/ebin/git.beam on its path, and Dir/priv/git.so (or
+%% Dir/<Sub>/git.so) holding Library, or no library for none.
 peer_with_library(Dir, Library) ->
+  peer_with_library(Dir, "priv", Library).
+
+peer_with_library(Dir, Sub, Library) ->
   file:del_dir_r(Dir),
   ok = filelib:ensure_dir(Dir ++ "/ebin/"),
   {ok, _} = file:copy(code:which(git), Dir ++ "/ebin/git.beam"),
   case Library of
     none -> ok;
-    _    -> ok = filelib:ensure_dir(Dir ++ "/priv/"),
-            ok = file:write_file(Dir ++ "/priv/git" ++ lib_ext(), Library)
+    _    -> Lib = filename:join([Dir, Sub, "git"]) ++ lib_ext(),
+            ok  = filelib:ensure_dir(Lib),
+            ok  = file:write_file(Lib, Library)
   end,
   Opts = #{connection => standard_io, args => ["-pa", Dir ++ "/ebin"]},
   case peer:start(Opts) of
