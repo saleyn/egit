@@ -207,19 +207,7 @@ Status function options
 
 
 on_load() ->
-  SoName  =
-    case code:priv_dir(?LIBNAME) of
-      {error, bad_name} ->
-        case code:which(?MODULE) of
-          Filename when is_list(Filename) ->
-            Dir = filename:dirname(filename:dirname(Filename)),
-            filename:join([Dir, "priv", ?LIBNAME]);
-          _ ->
-            filename:join("../priv", ?LIBNAME)
-        end;
-      Dir ->
-        filename:join(Dir, ?LIBNAME)
-  end,
+  SoName = so_name(),
   case erlang:load_nif(SoName, []) of
     ok ->
       ok;
@@ -235,6 +223,26 @@ on_load() ->
     {error, _} = Error ->
       Error
   end.
+
+%% The NIF library, without its extension: in priv/, or in native/ beside it
+%% when only that one is there (a Mix test build with `host_nif: :test').
+so_name() ->
+  Priv =
+    case code:priv_dir(?LIBNAME) of
+      {error, bad_name} ->
+        case code:which(?MODULE) of
+          Filename when is_list(Filename) ->
+            filename:join(filename:dirname(filename:dirname(Filename)), "priv");
+          _ ->
+            "../priv"
+        end;
+      Dir ->
+        Dir
+    end,
+  Native = filename:join(filename:dirname(Priv), "native"),
+  Found  = [D || D <- [Priv, Native],
+                 filelib:is_file(filename:join(D, ?LIBNAME) ++ lib_ext())],
+  filename:join(hd(Found ++ [Priv]), ?LIBNAME).
 
 %% The file name extension erlang:load_nif/2 adds.
 lib_ext() ->

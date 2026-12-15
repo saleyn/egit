@@ -119,6 +119,19 @@ def deps do
 end
 ```
 
+- As a git dependency of an Elixir project, egit is built by Mix, and has the
+`Git` module (see [below](#elixir-example)):
+```elixir
+{:egit, github: "saleyn/egit"}
+```
+Mix builds the NIF into `priv/`, as `rebar3` does. An application that ships to
+another target than the host, and that must not pack the host's library, can
+change that in its `config/config.exs`:
+```elixir
+config :egit, host_nif: :test  # for its tests only, outside of priv/
+config :egit, host_nif: false  # never
+```
+
 ## Usage
 
 To clone a repository, give it a URL and a local path:
@@ -503,6 +516,35 @@ ok
 ok
 ```
 
+### A Process per Repository
+
+A handle returned by `git` belongs to the process that opened the repository,
+and network operations block their caller. `git_repo` gives each repository a
+process of its own, that any process can use, and runs network operations in
+the background:
+
+```erlang
+1> {ok, Repo} = git_repo:clone("https://github.com/saleyn/egit.git", "/tmp/egit").
+{ok,<0.215.0>}
+2> receive {egit, Repo, {clone, Result}} -> Result end.
+ok
+3> ok = git_repo:fetch(Repo).      % Returns at once
+ok
+4> git_repo:status(Repo).          % Does not wait for the fetch
+{ok,#{}}
+5> receive {egit, Repo, {fetch, Result1}} -> Result1 end.
+{error,{network,<<"Failed to fetch from origin: failed to resolve address for github.com"...>>}}
+6> git_repo:run(Repo, rev_parse, ["HEAD"]).   % Any other local function of git
+{ok,{ok,<<"dc89c6b26b22f41d34300654f8d36252925d5d67">>}}
+7> git_repo:close(Repo).
+ok
+```
+
+Failures are sorted into `{network, Message}`, `{certificate, Message}` and
+`{git, Reason}`, to tell those that are worth a retry. An application that loses
+the network at times, such as a mobile one in the background, can have its
+operations put on hold until it is back: see the `git_network` behaviour.
+
 ### Erlang Example
 
 ```erlang
@@ -588,6 +630,20 @@ iex(6)> :git.status(repo)
 %{index: [{:new, "README.md"}]}
 iex(7)> :git.commit(repo, "Initial commit")
 {:ok, "dc89c6b26b22f41d34300654f8d36252925d5d67"}
+```
+
+With egit built by Mix, the `Git` module is `git_repo`
+([a process per repository](#a-process-per-repository)) for Elixir:
+
+```elixir
+iex(1)> {:ok, repo} = Git.open("/tmp/egit_repo")
+{:ok, #PID<0.215.0>}
+iex(2)> Git.status(repo)
+{:ok, %{}}
+iex(3)> Git.fetch(repo)
+:ok
+iex(4)> receive do: ({:egit, ^repo, {:fetch, result}} -> result)
+:ok
 ```
 
 ## Patching
