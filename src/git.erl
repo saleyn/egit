@@ -2377,22 +2377,6 @@ assert_complete(Msgs, Op) ->
   {_, #{done := Done, total := Total}} = lists:last(Msgs),
   ?assertEqual(Total, Done).
 
-local_repo(Dir) ->
-  file:del_dir_r(Dir),
-  R  = git:init(Dir),
-  ok = git:config_set(R, "user.name",  "egit"),
-  ok = git:config_set(R, "user.email", "egit@example.com"),
-  {ok, _} = commit_file(R, Dir, "a.txt", "a\n", "a"),
-  R.
-
-commit_file(R, Dir, File, Data, Message) ->
-  ok = file:write_file(filename:join(Dir, File), Data),
-  git:add(R, File),
-  git:commit(R, Message).
-
-sh(Dir, Cmd) ->
-  os:cmd("cd " ++ Dir ++ " && " ++ Cmd).
-
 last_test() ->
   %% Delete the directory if test cases succeeded
   file:del_dir_r("/tmp/egit_http"),
