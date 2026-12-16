@@ -119,14 +119,11 @@ def deps do
 end
 ```
 
-- As a git dependency of an Elixir project, egit is built by Mix, and has the
-`Git` module (see [below](#elixir-example)):
-```elixir
-{:egit, github: "saleyn/egit"}
-```
-Mix builds the NIF into `priv/`, as `rebar3` does. An application that ships to
-another target than the host, and that must not pack the host's library, can
-change that in its `config/config.exs`:
+An Elixir project needs Elixir 1.17 or later. Mix builds egit there, with the
+`Git` module (see [below](#elixir-example)), and the NIF goes into `priv/`, as
+with `rebar3`. An application that ships to another target than the host, and
+that must not pack the host's library, can change that in its
+`config/config.exs`:
 ```elixir
 config :egit, host_nif: :test  # for its tests only, outside of priv/
 config :egit, host_nif: false  # never
