@@ -19,6 +19,7 @@ tests() ->
    {one_process_per_path,        fun one_process_per_path/0},
    {errors,                      fun errors/0},
    {clone_fetch_pull_push,       fun clone_fetch_pull_push/0},
+   {refused_push,                fun refused_push/0},
    {failed_clone,                fun failed_clone/0},
    {clone_into_an_open_path,     fun clone_into_an_open_path/0},
    {progress_before_result,      fun progress_before_result/0},
@@ -132,6 +133,24 @@ clone_fetch_pull_push() ->
 
   ok = git_repo:fetch(R, "nowhere"),
   ?assertMatch({error, {git, _}}, result(R, fetch)).
+
+%% Over HTTP: libgit2's local transport runs no server hook.
+refused_push() ->
+  {Dir, Url, Server} = git_test:http_repo("git_repo_push_rejected"),
+  try
+    {ok, R} = git_repo:clone(Url, path("clone")),
+    ?assertEqual(ok, result(R, clone)),
+    git_test:hook(Dir, "pre-receive", "echo 'pushes are frozen'\nexit 1\n"),
+    configure(R),
+    commit_file(R, "b.txt"),
+    ok = git_repo:push(R, "origin", ["refs/heads/main:refs/heads/main"]),
+    ?assertEqual({error, {rejected, [{<<"refs/heads/main">>, <<"pre-receive hook declined">>}],
+                                    [<<"pushes are frozen">>]}},
+                 result(R, push))
+  after
+    git_http_server:stop(Server),
+    file:del_dir_r(filename:dirname(Dir))
+  end.
 
 failed_clone() ->
   {ok, R} = git_repo:clone("file://" ++ path("none"), path("clone")),

@@ -4,7 +4,7 @@
 -include_lib("eunit/include/eunit.hrl").
 
 %% For the other test modules.
--export([tmp_path/1]).
+-export([tmp_path/1, http_repo/1, hook/3]).
 
 init_test_() ->
   file:del_dir_r(tmp_path("repo")),

@@ -554,7 +554,8 @@ ok
 ok
 ```
 
-Failures are sorted into `{network, Message}`, `{certificate, Message}` and
+Failures are sorted into `{network, Message}`, `{certificate, Message}`,
+`{rejected, Refs, Messages}` (a [refused push](#refused-pushes)) and
 `{git, Reason}`, to tell those that are worth a retry. An application that loses
 the network at times, such as a mobile one in the background, can have its
 operations put on hold until it is back: see the `git_network` behaviour.
