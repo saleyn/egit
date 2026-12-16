@@ -117,6 +117,7 @@ static ERL_NIF_TERM ATOM_BLAME;
 static ERL_NIF_TERM ATOM_DESCRIBE;
 static ERL_NIF_TERM ATOM_CHERRY_PICK;
 static ERL_NIF_TERM ATOM_REFLOG;
+static ERL_NIF_TERM ATOM_REJECTED;
 static ERL_NIF_TERM ATOM_REMOVE;
 static ERL_NIF_TERM ATOM_MOVE;
 static ERL_NIF_TERM ATOM_DIFF;
@@ -267,6 +268,7 @@ inline void init_atoms(ErlNifEnv* env)
   ATOM_DESCRIBE          = enif_make_atom(env, "describe");
   ATOM_CHERRY_PICK       = enif_make_atom(env, "cherry_pick");
   ATOM_REFLOG            = enif_make_atom(env, "reflog");
+  ATOM_REJECTED          = enif_make_atom(env, "rejected");
   ATOM_REMOVE            = enif_make_atom(env, "remove");
   ATOM_MOVE              = enif_make_atom(env, "move");
   ATOM_DIFF              = enif_make_atom(env, "diff");

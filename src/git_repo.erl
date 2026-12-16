@@ -55,6 +55,8 @@ operation arrive before its result, if they are sent to the same process.
 
 - `{network, Message}`: the host could not be resolved or reached.
 - `{certificate, Message}`: its certificate was refused.
+- `{rejected, Refs, Messages}`: the server refused a push, wholly or in part
+  (see `git:push/4`).
 - `{git, Term}`: anything else, with libgit2's message or the error raised.
 - `nif_not_loaded`: egit's library is not there.
 - `not_ready`: the repository is still being cloned.
@@ -84,6 +86,7 @@ operation arrive before its result, if they are sent to the same process.
       | already_open
       | {network, binary()}
       | {certificate, binary()}
+      | git:push_rejection()
       | {git, term()}.
 -doc "What the process that asked for a network operation receives.".
 -type event() :: {egit, repo(), {network_op(), ok | deferred | {error, reason()}}}.
@@ -421,10 +424,11 @@ run_op(_Path, #op{name = clone, args = Args}) ->
   end;
 run_op(Path, #op{name = Name, args = Args}) ->
   case attempt(fun() -> apply(git, Name, [git:open(Path) | Args]) end) of
-    {ok, ok}                               -> ok;
-    {ok, {error, Msg}} when is_binary(Msg) -> {error, classify(Msg)};
-    {ok, {error, Reason}}                  -> {error, {git, Reason}};
-    {error, _} = Error                     -> Error
+    {ok, ok}                                 -> ok;
+    {ok, {error, Msg}} when is_binary(Msg)   -> {error, classify(Msg)};
+    {ok, {error, {rejected, _, _} = Reason}} -> {error, Reason};
+    {ok, {error, Reason}}                    -> {error, {git, Reason}};
+    {error, _} = Error                       -> Error
   end.
 
 %% The caller is told once, however many times the operation is put on hold.

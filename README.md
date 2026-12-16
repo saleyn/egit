@@ -438,6 +438,22 @@ Creds = [
 Repo = git:clone(Url, Path, #{credentials => Creds}).
 ```
 
+#### Refused Pushes
+
+A push the server refuses, wholly or in part, is not `ok`, even though
+libgit2 completed it: each refused ref comes back with the server's reason,
+with the lines the server sent the client (what `git push` shows as
+`remote:`, a hook's explanation for instance). The refs the server accepted
+are updated on the server: they are the refs of the push minus the refused
+ones, which are named as on the server (`refs/heads/topic` for
+`refs/heads/main:refs/heads/topic`).
+
+```erlang
+{error, {rejected, [{<<"refs/heads/main">>, <<"pre-receive hook declined">>}],
+                   [<<"main is read-only">>]}} =
+  git:push(Repo, <<"origin">>, [<<"refs/heads/main">>], Opts).
+```
+
 #### Transfer Progress
 
 To show how far a transfer is, pass `progress => {Pid, Ref}` on `clone/3`,
@@ -540,7 +556,8 @@ ok
 ok
 ```
 
-Failures are sorted into `{network, Message}`, `{certificate, Message}` and
+Failures are sorted into `{network, Message}`, `{certificate, Message}`,
+`{rejected, Refs, Messages}` (a [refused push](#refused-pushes)) and
 `{git, Reason}`, to tell those that are worth a retry. An application that loses
 the network at times, such as a mobile one in the background, can have its
 operations put on hold until it is back: see the `git_network` behaviour.

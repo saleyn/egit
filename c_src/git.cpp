@@ -647,12 +647,20 @@ static ERL_NIF_TERM push_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
   // outright when no explicit credentials are supplied.
   set_push_credentials_callback(env, &push_opts, credentials);
   headers.apply(push_opts);
-  progress.install_push(push_opts.callbacks);
+
+  // The refs the server refuses, its remote: lines, and the transfer's
+  // progress. The credential callback keeps its state in thread-locals: the
+  // payload is free.
+  PushReport report;
+  report.install(push_opts.callbacks, progress);
 
   int rc = git_remote_push(remote, &refspecs, &push_opts);
   progress.flush();
 
-  return rc == GIT_OK ? ATOM_OK : make_git_error(env, "Error pushing to " + sremote);
+  if (rc != GIT_OK) [[unlikely]]
+    return make_git_error(env, "Error pushing to " + sremote);
+
+  return report.rejected.empty() ? ATOM_OK : report.rejection(env);
 }
 
 static ERL_NIF_TERM rev_parse_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
