@@ -210,11 +210,14 @@ private:
 // What a push reports, through its callbacks' payload: the refs the server
 // refused, with its reason (`ng <ref> <reason>` in its report-status), and
 // the text it sent on the side band, its `remote:` lines (a pre-receive
-// hook's message, for instance).
+// hook's message, for instance): the last MAX_PROGRESS bytes of it, since a
+// hook may print any amount, and what it prints last is why it refused.
 //
 // libgit2's git_remote_push succeeds when the server refuses refs: only the
 // push_update_reference callback tells.
 struct PushReport {
+  static constexpr size_t MAX_PROGRESS = 64 * 1024;
+
   std::vector<std::pair<std::string, std::string>> rejected;
   std::string                                      progress;
   // The `progress` option, if given: the payload is this report, so the
@@ -230,8 +233,23 @@ struct PushReport {
 
   static int sideband_progress(const char* str, int len, void* payload)
   {
-    static_cast<PushReport*>(payload)->progress.append(str, len);
+    auto report = static_cast<PushReport*>(payload);
+    report->progress.append(str, len);
+    // At twice the limit, not at each call: a trim moves what it keeps.
+    if (report->progress.size() > 2 * MAX_PROGRESS)
+      report->trim();
     return 0;
+  }
+
+  // Drops the oldest text over the limit, up to the end of a line. A last
+  // line longer than the limit is cut.
+  void trim()
+  {
+    if (progress.size() <= MAX_PROGRESS)
+      return;
+    auto drop = progress.size() - MAX_PROGRESS;
+    auto end  = progress.find('\n', drop - 1);
+    progress.erase(0, end == std::string::npos || end + 1 == progress.size() ? drop : end + 1);
   }
 
   static int push_transfer_progress(unsigned int current, unsigned int total, size_t bytes,
@@ -285,8 +303,9 @@ struct PushReport {
   }
 
   // `{error, {rejected, [{Ref, Reason}], [Line]}}`
-  ERL_NIF_TERM rejection(ErlNifEnv* env) const
+  ERL_NIF_TERM rejection(ErlNifEnv* env)
   {
+    trim();
     std::vector<ERL_NIF_TERM> refs, messages;
 
     for (auto& [ref, reason] : rejected)

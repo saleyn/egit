@@ -1512,6 +1512,39 @@ http_push_rejected_test_() ->
     end
   end}.
 
+%% Of what a hook prints, the last 64 KB are kept, in whole lines; a single
+%% line over that is cut.
+http_push_rejected_long_output_test_() ->
+  {timeout, 60, fun() ->
+    {Dir, Url, Server} = http_repo("push_rejected_long_output"),
+    try
+      Clone = filename:join(Dir, "clone"),
+      R     = git:clone(Url, Clone),
+      {ok, _} = commit_file(R, Clone, "b.txt", "b\n", "b"),
+      Push  = fun(Script) ->
+                hook(Dir, "pre-receive", Script ++ "exit 1\n"),
+                {error, {rejected, [_], Messages}} =
+                  git:push(R, <<"origin">>, [<<"refs/heads/main">>]),
+                Messages
+              end,
+      Max   = 64 * 1024,
+
+      Lines = Push("seq -f 'line %.0f' 1 30000\necho 'pushes are frozen'\n"),
+      [<<"pushes are frozen">>, <<"line 30000">> | _] = lists:reverse(Lines),
+      <<"line ", First/binary>> = hd(Lines),
+      N     = binary_to_integer(First),
+      ?assertEqual([integer_to_binary(I) || I <- lists:seq(N, 30000)],
+                   [I || <<"line ", I/binary>> <- Lines]),
+      Size  = lists:sum([byte_size(L) + 1 || L <- Lines]),
+      ?assert(Size =< Max andalso Size > Max - 100),
+
+      [Line] = Push("head -c 300000 /dev/zero | tr '\\0' x\necho\n"),
+      ?assertEqual(binary:copy(<<"x">>, Max - 1), Line)
+    after
+      git_http_server:stop(Server)
+    end
+  end}.
+
 %% An update hook refuses one ref of two: the other one is updated. The
 %% transfer's progress is still reported.
 http_push_partly_rejected_test_() ->

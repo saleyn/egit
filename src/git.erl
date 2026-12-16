@@ -419,8 +419,8 @@ A push the server refuses, wholly or in part, returns
 `{error, {rejected, Refs, Messages}}`: `Refs` the refused refs with the
 server's reason, `[{<<"refs/heads/main">>, <<"pre-receive hook declined">>}]`,
 and `Messages` the lines the server sent the client (what `git push` shows
-as `remote:`, a hook's explanation for instance). libgit2 itself only fails
-when the push could not be made.
+as `remote:`, a hook's explanation for instance), the last 64 KB of them.
+libgit2 itself only fails when the push could not be made.
 
 Options map can include:
 - `credentials` - Credentials for authentication (see `clone/3` for format)
