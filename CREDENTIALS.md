@@ -345,7 +345,7 @@ Push to a remote with credentials:
 git:push(Repo, <<"origin">>, [<<"refs/heads/main">>], #{credentials => Creds}).
 ```
 
-A push the server refuses for some refs is
+When the server refuses any ref of a push, or all of them, the result is
 `{error, {rejected, Refs, Messages}}`: see the README, "Refused Pushes".
 
 ## Best Practices

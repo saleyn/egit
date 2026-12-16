@@ -444,7 +444,9 @@ A push the server refuses, wholly or in part, is not `ok`, even though
 libgit2 completed it: each refused ref comes back with the server's reason,
 with the lines the server sent the client (what `git push` shows as
 `remote:`, a hook's explanation for instance). The refs the server accepted
-are updated on the server.
+are updated on the server: they are the refs of the push minus the refused
+ones, which are named as on the server (`refs/heads/topic` for
+`refs/heads/main:refs/heads/topic`).
 
 ```erlang
 {error, {rejected, [{<<"refs/heads/main">>, <<"pre-receive hook declined">>}],
