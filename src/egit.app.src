@@ -1,6 +1,6 @@
 {application,egit, [
   {description,   "Native git Erlang interface library"},
-  {vsn,           "0.3.1"},
+  {vsn,           "0.4.0"},
   {registered,    [egit_sup,git_repo_sup,git_repo_reg]},
   {mod,           {egit_app,[]}},
   {modules,       [git]},
